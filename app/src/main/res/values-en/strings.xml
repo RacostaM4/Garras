@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">Garras</string>
+    <string name="autofill_service_label">Garras (Offline Autofill)</string>
+    <string name="autofill_username_fallback">Username</string>
+    <string name="vault_unlock_title">Unlock Garras</string>
+    <string name="vault_unlock_subtitle">Authenticate to access your encrypted vault</string>
+</resources>

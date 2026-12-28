@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Política de Privacidad — Garras</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <main class="container">
+    <span class="badge">LFPDPPP · México · Cero Telemetría</span>
+    <h1>Política de Privacidad — Garras</h1>
+    <p><strong>Última actualización:</strong> 2026</p>
+
+    <section class="card">
+      <h2>1. Responsable</h2>
+      <p><strong>René Omar Acosta</strong> (Noctua Security), con domicilio en Allende, Coahuila, México. Correo para asuntos de privacidad y derechos ARCO: <a href="mailto:privacidad@noctuasecurity.org">privacidad@noctuasecurity.org</a>. Soporte general: <a href="mailto:soporte@noctuasecurity.org">soporte@noctuasecurity.org</a>.</p>
+    </section>
+
+    <section class="card">
+      <h2>2. Sin permiso INTERNET y cero recolección</h2>
+      <p>La aplicación <strong>Garras</strong> (<code>com.noctuasilens.claves</code>) no declara <code>android.permission.INTERNET</code>. No recopila, transmite, vende ni comparte datos personales, contraseñas, analíticas, identificadores de publicidad ni telemetría.</p>
+      <p>Toda la bóveda se almacena exclusivamente en el almacenamiento privado del dispositivo, cifrada con <strong>AES-256-GCM</strong> mediante <code>AndroidKeyStore</code> y con <code>android:allowBackup="false"</code>.</p>
+    </section>
+
+    <section class="card">
+      <h2>3. Permisos y servicios declarados</h2>
+      <ul>
+        <li><code>android.permission.BIND_AUTOFILL_SERVICE</code>: permite que Android invoque a <strong>Garras</strong> para autocompletar credenciales únicamente cuando el usuario lo activa en Ajustes del sistema y la bóveda está desbloqueada. Se aplica coincidencia estricta anti-phishing y cierre seguro (<em>fail-closed</em>).</li>
+        <li><code>android.permission.USE_BIOMETRIC</code> / <code>USE_FINGERPRINT</code>: autenticación local opcional mediante huella, rostro o PIN del sistema. Los datos biométricos nunca son accesibles para la aplicación.</li>
+        <li><code>android.permission.VIBRATE</code>: retroalimentación háptica opcional.</li>
+      </ul>
+    </section>
+
+    <section class="card">
+      <h2>4. Derechos ARCO y control local</h2>
+      <p>Al no existir servidores ni base de datos remota, tú mantienes el control absoluto de tu información: puedes editar, exportar respaldos cifrados <code>.noctuavault</code> o eliminar entradas y datos de la aplicación en cualquier momento desde tu dispositivo. Para dudas sobre esta política o ejercicio de derechos ARCO conforme a la LFPDPPP, escribe a <a href="mailto:privacidad@noctuasecurity.org">privacidad@noctuasecurity.org</a>.</p>
+    </section>
+
+    <footer>
+      <a href="index.html">← Volver al inicio</a> · © 2026 Noctua Security · Allende, Coahuila, México.
+    </footer>
+  </main>
+</body>
+</html>

@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">Garras</string>
+    <string name="autofill_service_label">Garras (Autocompletar offline)</string>
+    <string name="autofill_username_fallback">Usuario</string>
+    <string name="vault_unlock_title">Desbloquear Garras</string>
+    <string name="vault_unlock_subtitle">Autentícate para acceder a tu bóveda cifrada</string>
+</resources>

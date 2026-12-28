@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Left talon arc -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M34,34 C28,48 30,63 40,74"
+        android:strokeWidth="5.2"
+        android:strokeColor="#10B981"
+        android:strokeLineCap="round" />
+    <!-- Right talon arc -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M74,34 C80,48 78,63 68,74"
+        android:strokeWidth="5.2"
+        android:strokeColor="#10B981"
+        android:strokeLineCap="round" />
+    <!-- Outer keyhole shield -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,28 L68,36 L68,54 C68,66 61,74 54,79 C47,74 40,66 40,54 L40,36 Z"
+        android:strokeWidth="3.6"
+        android:strokeColor="#E2F8F0"
+        android:strokeLineJoin="round" />
+    <!-- Keyhole circle -->
+    <path
+        android:fillColor="#10B981"
+        android:pathData="M54,43 A6.2,6.2 0 1,1 53.99,43 Z" />
+    <!-- Keyhole stem -->
+    <path
+        android:fillColor="#10B981"
+        android:pathData="M51,52 L57,52 L58.6,65 L49.4,65 Z" />
+</vector>
