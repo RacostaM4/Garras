@@ -108,7 +108,7 @@ class MainActivity : FragmentActivity() {
                                 NoctuaAboutConfig(
                                     brand = NoctuaAppBrand.GARRAS,
                                     appName = "Garras",
-                                    versionName = "0.1.0",
+                                    versionName = "0.1.0-alpha",
                                     versionCode = 1,
                                     privacyPolicyUrl = "https://racostam4.github.io/Garras/privacy.html",
                                     repositoryUrl = "https://github.com/RacostaM4/Garras",
