@@ -39,51 +39,6 @@ object PasswordGenerator {
 
     private val defaultRandom = SecureRandom()
 
-    private val WORDS_ES = listOf(
-        "acero", "aguila", "alamo", "aldea", "ancla", "arbol", "arena", "aroma",
-        "astro", "atlas", "brisa", "bosque", "bronce", "buhos", "cable", "campo",
-        "canto", "carta", "caucho", "cedro", "cerro", "cielo", "clave", "cobre",
-        "coral", "costa", "cuerda", "cumbre", "danza", "delfin", "dunas", "eco",
-        "enigma", "escudo", "esfera", "faro", "fibra", "flama", "flora", "fuego",
-        "garra", "gema", "giro", "globo", "golfo", "grano", "grito", "hielo",
-        "hierro", "hoja", "honda", "huella", "isla", "jade", "jardin", "lago",
-        "lanza", "lente", "libro", "linea", "lince", "llave", "lobo", "loma",
-        "luna", "luz", "mapa", "marea", "metal", "miel", "mira", "monte",
-        "muro", "nube", "nido", "nieve", "noctua", "norte", "oasis", "olivo",
-        "onda", "onice", "orbita", "oro", "pacto", "palma", "panel", "papel",
-        "parque", "paso", "piedra", "pino", "plata", "pluma", "polen", "porto",
-        "pulso", "punto", "puente", "radar", "raiz", "rayo", "reloj", "remar",
-        "riego", "roble", "roca", "ronda", "rubi", "rumbo", "ruta", "sable",
-        "salto", "selva", "senda", "sello", "serra", "sigilo", "signo", "silla",
-        "sol", "sombra", "sur", "tala", "taller", "tango", "techo", "tela",
-        "tempo", "tierra", "tigre", "torre", "trama", "trazo", "trigo", "tronco",
-        "tunel", "umbra", "valle", "vapor", "velero", "viento", "vigia", "vista",
-        "volcan", "vuelo", "zafiro", "zorro"
-    )
-
-    private val WORDS_EN = listOf(
-        "acorn", "amber", "anchor", "arch", "arrow", "aspen", "atlas", "badge",
-        "basin", "beacon", "birch", "blade", "bloom", "breeze", "bridge", "brook",
-        "canyon", "carbon", "castle", "cedar", "cinder", "cipher", "cliff", "cloud",
-        "clover", "cobalt", "comet", "copper", "coral", "crest", "crown", "crystal",
-        "dawn", "delta", "drift", "dune", "echo", "ember", "falcon", "fable",
-        "ferry", "field", "fjord", "flame", "flint", "forest", "forge", "frost",
-        "garden", "garnet", "glade", "glacier", "globe", "granite", "grove", "harbor",
-        "hawk", "hazel", "hearth", "heron", "hollow", "horizon", "iron", "island",
-        "ivory", "jade", "jasper", "jungle", "keel", "kernel", "lantern", "latch",
-        "laurel", "ledger", "lemon", "linen", "lotus", "lunar", "maple", "marble",
-        "meadow", "metal", "mirror", "mist", "moss", "mountain", "nebula", "nest",
-        "night", "north", "notch", "oak", "oasis", "ocean", "olive", "onyx",
-        "orbit", "orchid", "otter", "owl", "panel", "pebble", "petal", "pine",
-        "pixel", "planet", "plume", "portal", "prism", "pulse", "quartz", "quest",
-        "radar", "raven", "reef", "ridge", "river", "robin", "rock", "route",
-        "ruby", "saddle", "saffron", "sage", "sail", "scale", "scout", "shadow",
-        "shield", "shore", "signal", "silver", "slate", "slope", "smoke", "solar",
-        "spark", "spire", "spruce", "stone", "storm", "stream", "summit", "swift",
-        "talon", "tempo", "terra", "thistle", "thorn", "thunder", "tide", "timber",
-        "token", "torch", "tower", "trail", "vault", "velvet", "vertex", "willow"
-    )
-
     fun generatePassword(
         options: PasswordOptions = PasswordOptions(),
         random: SecureRandom = defaultRandom
@@ -129,7 +84,11 @@ object PasswordGenerator {
         random: SecureRandom = defaultRandom
     ): String {
         val count = options.wordCount.coerceIn(MIN_PASSPHRASE_WORDS, MAX_PASSPHRASE_WORDS)
-        val dictionary = if (options.language == GarrasLanguage.EN) WORDS_EN else WORDS_ES
+        val dictionary = if (options.language == GarrasLanguage.EN) {
+            DicewareWordlists.WORDS_EN
+        } else {
+            DicewareWordlists.WORDS_ES
+        }
         val words = MutableList(count) {
             val picked = dictionary[random.nextInt(dictionary.size)]
             if (options.capitalizeWords) {

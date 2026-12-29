@@ -71,6 +71,8 @@ fun VaultEntryEditorDialog(
     var cardExpiry by remember(initialEntry) { mutableStateOf(initialEntry?.cardExpiry.orEmpty()) }
     var cardCvv by remember(initialEntry) { mutableStateOf(initialEntry?.cardCvv.orEmpty()) }
     var category by remember(initialEntry) { mutableStateOf(initialEntry?.category.orEmpty()) }
+    var totpSecret by remember(initialEntry) { mutableStateOf(initialEntry?.totpSecret.orEmpty()) }
+    var recoveryCodes by remember(initialEntry) { mutableStateOf(initialEntry?.recoveryCodes.orEmpty()) }
     var notes by remember(initialEntry) { mutableStateOf(initialEntry?.notes.orEmpty()) }
     var showSecret by remember { mutableStateOf(false) }
 
@@ -212,6 +214,22 @@ fun VaultEntryEditorDialog(
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
+                        OutlinedTextField(
+                            value = totpSecret,
+                            onValueChange = { totpSecret = it },
+                            label = { Text(if (isEnglish) "2FA / TOTP secret or otpauth:// (optional)" else "Secreto 2FA / TOTP u otpauth:// (opcional)") },
+                            singleLine = true,
+                            visualTransformation = if (showSecret) VisualTransformation.None else PasswordVisualTransformation(),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = recoveryCodes,
+                            onValueChange = { recoveryCodes = it },
+                            label = { Text(if (isEnglish) "Recovery codes (optional)" else "Códigos de recuperación (opcional)") },
+                            minLines = 2,
+                            maxLines = 5,
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
 
                     VaultEntryType.CARD -> {
@@ -304,6 +322,8 @@ fun VaultEntryEditorDialog(
                         cardExpiry = cardExpiry.trim(),
                         cardCvv = cardCvv.trim(),
                         notes = notes.trim(),
+                        totpSecret = totpSecret.trim(),
+                        recoveryCodes = recoveryCodes.trim(),
                         category = category.trim(),
                         isFavorite = initialEntry?.isFavorite ?: false,
                         createdAtMs = initialEntry?.createdAtMs ?: System.currentTimeMillis(),

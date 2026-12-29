@@ -48,14 +48,6 @@ data class VaultHealthReport(
  */
 object PasswordHealthAnalyzer {
 
-    private val COMMON_PASSWORDS = setOf(
-        "password", "password1", "password123", "123456", "12345678", "123456789",
-        "1234567890", "qwerty", "qwerty123", "abc123", "letmein", "welcome",
-        "admin", "admin123", "iloveyou", "monkey", "dragon", "master",
-        "contrasena", "contraseña", "clave", "clave123", "mexico123", "seguridad",
-        "000000", "111111", "pass1234", "default", "changeme", "football"
-    )
-
     private val KEYBOARD_SEQUENCES = listOf(
         "qwerty", "asdfgh", "zxcvbn", "123456", "234567", "345678",
         "456789", "abcdef", "987654", "654321", "098765"
@@ -78,7 +70,7 @@ object PasswordHealthAnalyzer {
         }
 
         val lowered = password.lowercase()
-        val isCommon = lowered in COMMON_PASSWORDS
+        val isCommon = CommonPasswordsBlacklist.contains(lowered)
         val hasSeq = KEYBOARD_SEQUENCES.any { seq -> lowered.contains(seq) }
         val hasRepeatRun = hasRepeatedCharacters(password, minRun = 4)
         val hasPattern = isCommon || hasSeq || hasRepeatRun

@@ -1,5 +1,8 @@
 package com.noctuasilens.claves.ui.home
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +29,7 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material3.Button
@@ -47,19 +51,24 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.noctuasilens.claves.domain.EmbeddedTotpGenerator
 import com.noctuasilens.claves.domain.PasswordHealthAnalyzer
 import com.noctuasilens.claves.domain.PasswordStrengthLevel
 import com.noctuasilens.claves.domain.model.VaultEntry
 import com.noctuasilens.claves.domain.model.VaultEntryType
+import kotlinx.coroutines.delay
 import com.noctuasilens.claves.ui.editor.VaultEntryEditorDialog
 import com.noctuasilens.claves.ui.generator.GeneratorSheet
 import com.noctuasilens.claves.ui.health.VaultHealthSheet
@@ -93,7 +102,8 @@ fun GarrasHomeScreen(
     onOpenSettings: () -> Unit,
     onStatusMessage: (String) -> Unit,
     onClearStatusMessage: () -> Unit,
-    onSpotlightFinished: () -> Unit
+    onSpotlightFinished: () -> Unit,
+    onShortcutActionConsumed: () -> Unit = {}
 ) {
     val colors = NoctuaThemeTokens.colors
     val shapes = NoctuaThemeTokens.shapes
@@ -107,6 +117,30 @@ fun GarrasHomeScreen(
     var showEditor by remember { mutableStateOf(false) }
     var showGenerator by remember { mutableStateOf(false) }
     var showHealth by remember { mutableStateOf(false) }
+    var epochSeconds by remember { mutableLongStateOf(System.currentTimeMillis() / 1000L) }
+
+    val hasAnyTotp = remember(uiState.filteredEntries) {
+        uiState.filteredEntries.any { it.type == VaultEntryType.LOGIN && it.totpSecret.isNotBlank() }
+    }
+    LaunchedEffect(hasAnyTotp) {
+        while (hasAnyTotp) {
+            epochSeconds = System.currentTimeMillis() / 1000L
+            delay(1000L)
+        }
+    }
+
+    LaunchedEffect(uiState.pendingShortcutAction) {
+        when (uiState.pendingShortcutAction) {
+            "generator" -> {
+                showGenerator = true
+                onShortcutActionConsumed()
+            }
+            "health" -> {
+                showHealth = true
+                onShortcutActionConsumed()
+            }
+        }
+    }
 
     LaunchedEffect(uiState.statusMessage) {
         val msg = uiState.statusMessage
@@ -195,7 +229,7 @@ fun GarrasHomeScreen(
                                         }
                                     )
                                 }
-                                if (uiState.settings.biometricLockEnabled) {
+                                if (uiState.settings.biometricLockEnabled || uiState.duressPinConfigured) {
                                     IconButton(onClick = onLockNow) {
                                         Icon(
                                             imageVector = Icons.Rounded.Lock,
@@ -462,6 +496,72 @@ fun GarrasHomeScreen(
                                             showEditor = true
                                         }
                                     )
+                                    val liveTotp = if (entry.type == VaultEntryType.LOGIN && entry.totpSecret.isNotBlank()) {
+                                        remember(entry.totpSecret, epochSeconds) {
+                                            EmbeddedTotpGenerator.generate(entry.totpSecret, epochSeconds)
+                                        }
+                                    } else {
+                                        null
+                                    }
+                                    if (liveTotp != null) {
+                                        val isExpiringSoon = liveTotp.remainingSeconds <= 5
+                                        val totpTint = if (isExpiringSoon) colors.warning else colors.primary
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(start = 52.dp, end = 16.dp, bottom = 10.dp)
+                                                .clip(shapes.indicator)
+                                                .background(totpTint.copy(alpha = 0.12f))
+                                                .border(
+                                                    width = 1.dp,
+                                                    color = totpTint.copy(alpha = 0.35f),
+                                                    shape = shapes.indicator
+                                                )
+                                                .clickable {
+                                                    SensitiveClipboardHelper.copySensitive(
+                                                        context = context,
+                                                        label = "${entry.title} 2FA",
+                                                        secret = liveTotp.code,
+                                                        autoClearMs = uiState.settings.clipboardAutoClearMs
+                                                    )
+                                                    haptics.securityConfirm()
+                                                    onStatusMessage(
+                                                        if (isEn) "2FA code copied (${liveTotp.remainingSeconds}s left)"
+                                                        else "Código 2FA copiado (${liveTotp.remainingSeconds}s restantes)"
+                                                    )
+                                                }
+                                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Shield,
+                                                contentDescription = null,
+                                                tint = totpTint,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Text(
+                                                text = EmbeddedTotpGenerator.formatDisplay(liveTotp.code),
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontFamily = FontFamily.Monospace,
+                                                fontWeight = FontWeight.Bold,
+                                                color = colors.textPrimary
+                                            )
+                                            Spacer(modifier = Modifier.weight(1f))
+                                            Text(
+                                                text = "${liveTotp.remainingSeconds}s",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = totpTint
+                                            )
+                                            Icon(
+                                                imageVector = Icons.Rounded.ContentCopy,
+                                                contentDescription = if (isEn) "Copy 2FA" else "Copiar 2FA",
+                                                tint = totpTint,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }

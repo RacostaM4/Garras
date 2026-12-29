@@ -58,6 +58,18 @@ class SettingsRepository(context: Context) {
             .apply()
     }
 
+    fun loadDuressPinRecord(): String? = prefs.getString(KEY_DURESS_PIN_RECORD, null)
+
+    fun saveDuressPinRecord(encoded: String?) {
+        prefs.edit().apply {
+            if (encoded.isNullOrBlank()) {
+                remove(KEY_DURESS_PIN_RECORD)
+            } else {
+                putString(KEY_DURESS_PIN_RECORD, encoded)
+            }
+        }.apply()
+    }
+
     companion object {
         private const val PREFS_NAME = "garras_settings"
         private const val KEY_LANGUAGE = "language"
@@ -70,5 +82,6 @@ class SettingsRepository(context: Context) {
         private const val KEY_AUTOFILL_IN_APP = "autofill_in_app"
         private const val KEY_ONBOARDING_DONE = "onboarding_done"
         private const val KEY_SPOTLIGHT_DONE = "spotlight_done"
+        private const val KEY_DURESS_PIN_RECORD = "duress_pin_record_v1"
     }
 }

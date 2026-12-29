@@ -34,6 +34,7 @@ data class VaultEntry(
     val cardCvv: String = "",
     val notes: String = "",
     val totpSecret: String = "",
+    val recoveryCodes: String = "",
     val category: String = "",
     val isFavorite: Boolean = false,
     val createdAtMs: Long = System.currentTimeMillis(),

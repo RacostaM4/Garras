@@ -1,6 +1,7 @@
 package com.noctuasilens.claves.autofill
 
 import android.app.assist.AssistStructure
+import android.os.Build
 import android.os.CancellationSignal
 import android.service.autofill.AutofillService
 import android.service.autofill.Dataset
@@ -15,13 +16,16 @@ import android.view.autofill.AutofillId
 import android.view.autofill.AutofillValue
 import android.widget.RemoteViews
 import com.noctuasilens.claves.R
+import com.noctuasilens.claves.domain.EmbeddedTotpGenerator
+import com.noctuasilens.core.security.SensitiveClipboardHelper
 import java.util.Locale
 
 /**
  * Native 100% offline Android [AutofillService] for Garras.
  *
- * Fails closed: returns `null` when the vault is locked, when autofill is disabled
- * in Garras settings, or when no entry strictly matches the target package/domain.
+ * Fails closed: returns `null` when the vault is locked, when duress decoy mode
+ * is active, when autofill is disabled in Garras settings, or when no entry
+ * strictly matches the target package/domain.
  */
 class GarrasAutofillService : AutofillService() {
 
@@ -30,7 +34,7 @@ class GarrasAutofillService : AutofillService() {
         cancellationSignal: CancellationSignal,
         callback: FillCallback
     ) {
-        if (cancellationSignal.isCanceled) {
+        if (cancellationSignal.isCanceled || GarrasVaultMemoryBridge.isDuressModeActive()) {
             callback.onSuccess(null)
             return
         }
@@ -63,10 +67,13 @@ class GarrasAutofillService : AutofillService() {
         var addedDatasets = 0
 
         for (entry in matches) {
+            // Never silently write TOTP secrets to the system clipboard during onFillRequest
+            // before explicit user interaction; surface a discreet indicator badge instead.
+            val totpBadge = if (entry.totpSecret.isNotBlank()) " · 2FA" else ""
             val subtitle = entry.username.ifBlank { fallbackLabel }
             val presentation = RemoteViews(packageName, android.R.layout.simple_list_item_2).apply {
                 setTextViewText(android.R.id.text1, entry.title.ifBlank { subtitle })
-                setTextViewText(android.R.id.text2, "$subtitle · Garras")
+                setTextViewText(android.R.id.text2, "$subtitle$totpBadge · Garras")
             }
 
             val datasetBuilder = Dataset.Builder()
@@ -144,8 +151,12 @@ class GarrasAutofillService : AutofillService() {
         node: AssistStructure.ViewNode,
         usernameIds: MutableList<AutofillId>,
         passwordIds: MutableList<AutofillId>,
-        onDomain: (String) -> Unit
+        onDomain: (String) -> Unit,
+        depth: Int = 0,
+        visitedCounter: IntArray = intArrayOf(0)
     ) {
+        if (depth > 64 || visitedCounter[0] >= 2_000) return
+        visitedCounter[0] += 1
         node.webDomain?.let { onDomain(it) }
 
         val autofillId = node.autofillId
@@ -192,8 +203,9 @@ class GarrasAutofillService : AutofillService() {
         }
 
         for (i in 0 until node.childCount) {
+            if (visitedCounter[0] >= 2_000) break
             node.getChildAt(i)?.let { child ->
-                traverseNode(child, usernameIds, passwordIds, onDomain)
+                traverseNode(child, usernameIds, passwordIds, onDomain, depth + 1, visitedCounter)
             }
         }
     }

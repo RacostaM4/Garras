@@ -3,6 +3,7 @@ package com.noctuasilens.claves.data.storage
 import com.noctuasilens.claves.domain.model.GarrasVaultSnapshot
 import com.noctuasilens.claves.domain.model.VaultEntry
 import com.noctuasilens.claves.domain.model.VaultEntryType
+import com.noctuasilens.core.crypto.Argon2idKeyDerivation
 import com.noctuasilens.core.crypto.CryptoWipe
 import com.noctuasilens.core.crypto.PassphraseKeyDerivation
 import kotlinx.serialization.encodeToString
@@ -12,8 +13,11 @@ import java.util.UUID
 
 /**
  * Pure JVM serializer, Chrome/Firefox/Bitwarden CSV importer, and encrypted
- * `.noctuavault` backup encoder/decoder using PBKDF2-HMAC-SHA256 (310k iterations)
- * + AES-256-GCM.
+ * `.noctuavault` backup encoder/decoder.
+ *
+ * Exports use RFC 9106 Argon2id (v2 envelope, 64 MiB) + AES-256-GCM.
+ * Imports auto-dispatch both v2 (Argon2id) and legacy v1 (PBKDF2-HMAC-SHA256)
+ * via [PassphraseKeyDerivation.decryptWithPassphrase].
  */
 object VaultCodec {
 
@@ -40,16 +44,20 @@ object VaultCodec {
     fun encryptBackup(
         snapshot: GarrasVaultSnapshot,
         passphrase: CharArray,
-        iterations: Int = PassphraseKeyDerivation.DEFAULT_ITERATIONS
+        memoryKiB: Int = Argon2idKeyDerivation.DEFAULT_MEMORY_KIB,
+        iterations: Int = Argon2idKeyDerivation.DEFAULT_ITERATIONS,
+        parallelism: Int = Argon2idKeyDerivation.DEFAULT_PARALLELISM
     ): ByteArray {
         require(passphrase.isNotEmpty()) { "Passphrase must not be empty" }
         val plaintext = encodeSnapshotJson(snapshot)
         return CryptoWipe.useAndWipe(plaintext) { bytes ->
-            PassphraseKeyDerivation.encryptWithPassphrase(
+            Argon2idKeyDerivation.encryptWithArgon2id(
                 plaintext = bytes,
                 passphrase = passphrase,
                 aad = BACKUP_AAD,
-                iterations = iterations
+                memoryKiB = memoryKiB,
+                iterations = iterations,
+                parallelism = parallelism
             )
         }
     }

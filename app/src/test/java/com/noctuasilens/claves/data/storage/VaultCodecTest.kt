@@ -3,6 +3,8 @@ package com.noctuasilens.claves.data.storage
 import com.noctuasilens.claves.domain.model.GarrasVaultSnapshot
 import com.noctuasilens.claves.domain.model.VaultEntry
 import com.noctuasilens.claves.domain.model.VaultEntryType
+import com.noctuasilens.core.crypto.Argon2idKeyDerivation
+import com.noctuasilens.core.crypto.PassphraseKeyDerivation
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -35,13 +37,25 @@ class VaultCodecTest {
         val encrypted = VaultCodec.encryptBackup(
             snapshot = snapshot,
             passphrase = "MiFraseSegura#2026".toCharArray(),
-            iterations = 100_000
+            memoryKiB = Argon2idKeyDerivation.MIN_MEMORY_KIB,
+            iterations = Argon2idKeyDerivation.MIN_ITERATIONS
         )
+        assertEquals(Argon2idKeyDerivation.BACKUP_VERSION_2, encrypted[0])
         val restored = VaultCodec.decryptBackup(
             encryptedBytes = encrypted,
             passphrase = "MiFraseSegura#2026".toCharArray()
         )
         assertEquals(snapshot, restored)
+
+        // Verify legacy v1 PBKDF2 backup backwards compatibility
+        val legacyBytes = PassphraseKeyDerivation.encryptWithPassphrase(
+            plaintext = VaultCodec.encodeSnapshotJson(snapshot),
+            passphrase = "LegacyPass#2025".toCharArray(),
+            aad = VaultCodec.BACKUP_AAD,
+            iterations = PassphraseKeyDerivation.MIN_ITERATIONS
+        )
+        val legacyRestored = VaultCodec.decryptBackup(legacyBytes, "LegacyPass#2025".toCharArray())
+        assertEquals(snapshot, legacyRestored)
     }
 
     @Test(expected = AEADBadTagException::class)
@@ -54,7 +68,8 @@ class VaultCodecTest {
         val encrypted = VaultCodec.encryptBackup(
             snapshot = snapshot,
             passphrase = "correct-passphrase".toCharArray(),
-            iterations = 100_000
+            memoryKiB = Argon2idKeyDerivation.MIN_MEMORY_KIB,
+            iterations = Argon2idKeyDerivation.MIN_ITERATIONS
         )
         VaultCodec.decryptBackup(
             encryptedBytes = encrypted,

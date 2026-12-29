@@ -16,12 +16,28 @@ object GarrasVaultMemoryBridge {
     @Volatile
     private var autofillEnabled: Boolean = true
 
+    @Volatile
+    private var duressModeActive: Boolean = false
+
     fun setAutofillEnabled(enabled: Boolean) {
         autofillEnabled = enabled
     }
 
+    fun setDuressMode(active: Boolean) {
+        duressModeActive = active
+        if (active) {
+            clear()
+        }
+    }
+
+    fun isDuressModeActive(): Boolean = duressModeActive
+
     fun updateUnlockedEntries(entries: List<VaultEntry>) {
         synchronized(lock) {
+            if (duressModeActive) {
+                unlockedEntries = null
+                return
+            }
             unlockedEntries = entries.toList()
         }
     }
@@ -33,7 +49,7 @@ object GarrasVaultMemoryBridge {
     }
 
     fun findMatches(target: AutofillTarget): List<VaultEntry> {
-        if (!autofillEnabled) return emptyList()
+        if (!autofillEnabled || duressModeActive) return emptyList()
         val snapshot = synchronized(lock) { unlockedEntries } ?: return emptyList()
         return AutofillTargetMatcher.findMatchingLogins(snapshot, target)
     }

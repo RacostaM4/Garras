@@ -1,5 +1,6 @@
 package com.noctuasilens.claves
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -31,6 +32,8 @@ import com.noctuasilens.core.design.designsystem.NoctuaHalftoneBackground
 import com.noctuasilens.core.design.designsystem.NoctuaHaptics
 import com.noctuasilens.core.security.AuthResult
 import com.noctuasilens.core.security.BiometricLockHelper
+import com.noctuasilens.core.security.NoctuaShortcutHelper
+import com.noctuasilens.core.security.NoctuaShortcutSpec
 import com.noctuasilens.core.security.SecureScreenEffect
 
 class MainActivity : FragmentActivity() {
@@ -40,6 +43,8 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        publishShortcuts()
+        handleShortcutIntent(intent)
 
         setContent {
             val uiState by viewModel.uiState.collectAsState()
@@ -91,7 +96,13 @@ class MainActivity : FragmentActivity() {
                             VaultLockScreen(
                                 isEnglish = isEn,
                                 statusMessage = lockError,
-                                onUnlockClick = promptBiometric
+                                duressPinConfigured = uiState.duressPinConfigured,
+                                onUnlockClick = promptBiometric,
+                                onVerifyPin = { chars ->
+                                    val ok = viewModel.verifyUnlockPin(chars)
+                                    if (ok) NoctuaHaptics.securityConfirm(this@MainActivity)
+                                    ok
+                                }
                             )
                         }
 
@@ -108,8 +119,8 @@ class MainActivity : FragmentActivity() {
                                 NoctuaAboutConfig(
                                     brand = NoctuaAppBrand.GARRAS,
                                     appName = "Garras",
-                                    versionName = "0.1.0-alpha",
-                                    versionCode = 1,
+                                    versionName = "0.2.0-alpha",
+                                    versionCode = 2,
                                     privacyPolicyUrl = "https://racostam4.github.io/Garras/privacy.html",
                                     repositoryUrl = "https://github.com/RacostaM4/Garras",
                                     internetPermissionDeclared = false,
@@ -128,7 +139,7 @@ class MainActivity : FragmentActivity() {
                                         ),
                                         NoctuaFaqItem(
                                             question = "¿Cómo respaldo mis contraseñas?",
-                                            answer = "Desde Ajustes puedes exportar un archivo portátil .noctuavault cifrado con PBKDF2-HMAC-SHA256 (310,000 iteraciones) y AES-256-GCM."
+                                            answer = "Desde Ajustes puedes exportar un archivo portátil .noctuavault cifrado con Argon2id (64 MiB) y AES-256-GCM. Las importaciones aceptan tanto v2 (Argon2id) como v1 (PBKDF2)."
                                         )
                                     ),
                                     faqsEn = listOf(
@@ -146,7 +157,7 @@ class MainActivity : FragmentActivity() {
                                         ),
                                         NoctuaFaqItem(
                                             question = "How do I back up my vault?",
-                                            answer = "From Settings you can export a portable .noctuavault backup encrypted with PBKDF2-HMAC-SHA256 (310,000 iterations) and AES-256-GCM."
+                                            answer = "From Settings you can export a portable .noctuavault backup encrypted with Argon2id (64 MiB) and AES-256-GCM. Imports support both v2 (Argon2id) and legacy v1 (PBKDF2)."
                                         )
                                     )
                                 )
@@ -163,6 +174,7 @@ class MainActivity : FragmentActivity() {
                             BackHandler { viewModel.navigateTo(GarrasScreen.HOME) }
                             GarrasSettingsScreen(
                                 settings = uiState.settings,
+                                duressPinConfigured = uiState.duressPinConfigured,
                                 onBack = { viewModel.navigateTo(GarrasScreen.HOME) },
                                 onLanguageSelected = viewModel::setLanguage,
                                 onPersonalitySelected = viewModel::setPersonality,
@@ -172,6 +184,8 @@ class MainActivity : FragmentActivity() {
                                 onClipboardClearChanged = viewModel::setClipboardAutoClearMs,
                                 onFlagSecureChanged = viewModel::setFlagSecureEnabled,
                                 onAutofillInAppChanged = viewModel::setAutofillEnabledInApp,
+                                onConfigureDuressPin = viewModel::configureDuressPin,
+                                onClearDuressPin = viewModel::clearDuressPin,
                                 onImportCsvUri = viewModel::importCsvFromUri,
                                 onExportBackup = viewModel::exportEncryptedBackupToUri,
                                 onImportBackup = viewModel::importEncryptedBackupFromUri,
@@ -192,7 +206,8 @@ class MainActivity : FragmentActivity() {
                                 onOpenSettings = { viewModel.navigateTo(GarrasScreen.SETTINGS) },
                                 onStatusMessage = viewModel::showStatus,
                                 onClearStatusMessage = viewModel::clearStatusMessage,
-                                onSpotlightFinished = viewModel::completeSpotlightTour
+                                onSpotlightFinished = viewModel::completeSpotlightTour,
+                                onShortcutActionConsumed = viewModel::consumePendingShortcutAction
                             )
                         }
                     }
@@ -214,5 +229,49 @@ class MainActivity : FragmentActivity() {
     override fun onStart() {
         super.onStart()
         viewModel.onAppForeground()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleShortcutIntent(intent)
+    }
+
+    private fun handleShortcutIntent(intent: Intent?) {
+        val action = intent?.getStringExtra(EXTRA_SHORTCUT_ACTION)
+        if (!action.isNullOrBlank()) {
+            viewModel.setPendingShortcutAction(action)
+            intent.removeExtra(EXTRA_SHORTCUT_ACTION)
+        }
+    }
+
+    private fun publishShortcuts() {
+        val shortcuts = listOf(
+            NoctuaShortcutSpec(
+                id = "garras_shortcut_generator",
+                shortLabel = getString(R.string.shortcut_generator_short),
+                longLabel = getString(R.string.shortcut_generator_long),
+                iconRes = R.mipmap.ic_launcher,
+                intent = Intent(this, MainActivity::class.java).apply {
+                    action = Intent.ACTION_VIEW
+                    putExtra(EXTRA_SHORTCUT_ACTION, "generator")
+                }
+            ),
+            NoctuaShortcutSpec(
+                id = "garras_shortcut_health",
+                shortLabel = getString(R.string.shortcut_health_short),
+                longLabel = getString(R.string.shortcut_health_long),
+                iconRes = R.mipmap.ic_launcher,
+                intent = Intent(this, MainActivity::class.java).apply {
+                    action = Intent.ACTION_VIEW
+                    putExtra(EXTRA_SHORTCUT_ACTION, "health")
+                }
+            )
+        )
+        NoctuaShortcutHelper.publishDynamicShortcuts(this, shortcuts)
+    }
+
+    companion object {
+        const val EXTRA_SHORTCUT_ACTION = "com.noctuasilens.claves.SHORTCUT_ACTION"
     }
 }

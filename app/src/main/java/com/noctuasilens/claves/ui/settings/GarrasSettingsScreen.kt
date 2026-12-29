@@ -22,6 +22,7 @@ import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Pin
 import androidx.compose.material.icons.rounded.Screenshot
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.VpnKey
@@ -57,17 +58,22 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogWindowProvider
 import com.noctuasilens.claves.domain.model.GarrasLanguage
 import com.noctuasilens.claves.domain.model.GarrasSettings
+import com.noctuasilens.core.crypto.AndroidKeyStoreProvider
+import com.noctuasilens.core.crypto.HardwareSecurityTier
 import com.noctuasilens.core.design.NoctuaThemeMode
 import com.noctuasilens.core.design.NoctuaThemeTokens
 import com.noctuasilens.core.design.designsystem.NoctuaGroupedSurface
+import com.noctuasilens.core.design.designsystem.NoctuaHardwareSecurityBadge
 import com.noctuasilens.core.design.designsystem.NoctuaListRow
 import com.noctuasilens.core.design.designsystem.NoctuaPersonality
 import com.noctuasilens.core.design.designsystem.NoctuaPersonalitySelector
 import com.noctuasilens.core.design.designsystem.NoctuaSectionHeader
+import com.noctuasilens.core.design.designsystem.NoctuaSecurityBadgeLevel
 import com.noctuasilens.core.design.designsystem.NoctuaSegmentedFilter
 import com.noctuasilens.core.design.designsystem.NoctuaSurfaceDivider
 import com.noctuasilens.core.design.designsystem.rememberNoctuaHaptics
 import com.noctuasilens.core.security.BiometricCapability
+import com.noctuasilens.core.security.BiometricCryptoHelper
 import com.noctuasilens.core.security.BiometricLockHelper
 
 private enum class PassphraseDialogMode {
@@ -79,6 +85,7 @@ private enum class PassphraseDialogMode {
 @Composable
 fun GarrasSettingsScreen(
     settings: GarrasSettings,
+    duressPinConfigured: Boolean = false,
     onBack: () -> Unit,
     onLanguageSelected: (GarrasLanguage) -> Unit,
     onPersonalitySelected: (NoctuaPersonality) -> Unit,
@@ -88,6 +95,8 @@ fun GarrasSettingsScreen(
     onClipboardClearChanged: (Long) -> Unit,
     onFlagSecureChanged: (Boolean) -> Unit,
     onAutofillInAppChanged: (Boolean) -> Unit,
+    onConfigureDuressPin: (CharArray, CharArray) -> Boolean = { _, _ -> false },
+    onClearDuressPin: () -> Unit = {},
     onImportCsvUri: (Uri) -> Unit,
     onExportBackup: (Uri, CharArray) -> Unit,
     onImportBackup: (Uri, CharArray) -> Unit,
@@ -101,9 +110,21 @@ fun GarrasSettingsScreen(
     val biometricReady = remember(context) {
         BiometricLockHelper.checkCapability(context) == BiometricCapability.AVAILABLE
     }
+    val strongBiometricReady = remember(context) {
+        BiometricCryptoHelper.isStrongBiometricAvailable(context)
+    }
+    val hardwareBadgeLevel = remember(context) {
+        when (AndroidKeyStoreProvider.detectDeviceHardwareTier(context)) {
+            HardwareSecurityTier.STRONGBOX -> NoctuaSecurityBadgeLevel.STRONGBOX
+            HardwareSecurityTier.TEE_HARDWARE -> NoctuaSecurityBadgeLevel.TEE_HARDWARE
+            HardwareSecurityTier.SOFTWARE -> NoctuaSecurityBadgeLevel.SOFTWARE
+            HardwareSecurityTier.UNKNOWN -> NoctuaSecurityBadgeLevel.UNKNOWN
+        }
+    }
 
     var pendingPassphraseMode by remember { mutableStateOf<PassphraseDialogMode?>(null) }
     var pendingUri by remember { mutableStateOf<Uri?>(null) }
+    var showDuressDialog by remember { mutableStateOf(false) }
 
     val csvImportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -250,10 +271,19 @@ fun GarrasSettingsScreen(
             }
 
             NoctuaSectionHeader(title = if (isEn) "Vault security" else "Seguridad de la bóveda")
+            NoctuaHardwareSecurityBadge(
+                level = hardwareBadgeLevel,
+                isEnglish = isEn
+            )
             NoctuaGroupedSurface(modifier = Modifier.fillMaxWidth()) {
                 NoctuaListRow(
                     title = if (isEn) "Biometric / PIN lock" else "Bloqueo biométrico / PIN",
-                    subtitle = if (isEn) "Require fingerprint, face or device PIN on open." else "Exige huella, rostro o PIN del sistema al abrir.",
+                    subtitle = when {
+                        strongBiometricReady && isEn -> "Class 3 (BIOMETRIC_STRONG) hardware ready."
+                        strongBiometricReady -> "Biometría Clase 3 (BIOMETRIC_STRONG) lista."
+                        isEn -> "Require fingerprint, face or device PIN on open."
+                        else -> "Exige huella, rostro o PIN del sistema al abrir."
+                    },
                     icon = Icons.Rounded.Fingerprint,
                     iconTint = colors.primary,
                     trailingControl = {
@@ -270,6 +300,24 @@ fun GarrasSettingsScreen(
                                 checkedTrackColor = colors.primary
                             )
                         )
+                    }
+                )
+                NoctuaSurfaceDivider(startIndent = 52.dp)
+                NoctuaListRow(
+                    title = if (isEn) "Duress / panic PIN" else "PIN de coacción (bóveda señuelo)",
+                    subtitle = if (duressPinConfigured) {
+                        if (isEn) "Active. Tap to remove." else "Activo. Toca para eliminar."
+                    } else {
+                        if (isEn) "Optional decoy PIN that opens an empty vault." else "PIN opcional que abre una bóveda vacía señuelo."
+                    },
+                    icon = Icons.Rounded.Pin,
+                    iconTint = if (duressPinConfigured) colors.warning else colors.primary,
+                    onClick = {
+                        if (duressPinConfigured) {
+                            onClearDuressPin()
+                        } else {
+                            showDuressDialog = true
+                        }
                     }
                 )
                 NoctuaSurfaceDivider(startIndent = 52.dp)
@@ -311,16 +359,16 @@ fun GarrasSettingsScreen(
             NoctuaSectionHeader(title = if (isEn) "Import & encrypted backup" else "Importación y respaldo cifrado")
             NoctuaGroupedSurface(modifier = Modifier.fillMaxWidth()) {
                 NoctuaListRow(
-                    title = if (isEn) "Import CSV (Chrome / Firefox / Bitwarden)" else "Importar CSV (Chrome / Firefox / Bitwarden)",
-                    subtitle = if (isEn) "Parsed 100% locally (2 MB limit)." else "Procesado 100% local (límite 2 MB).",
+                    title = if (isEn) "Import (Chrome CSV / Bitwarden / KeePass)" else "Importar (Chrome CSV / Bitwarden / KeePass)",
+                    subtitle = if (isEn) "Auto-detects CSV, JSON & XML offline (5 MB limit)." else "Autodetecta CSV, JSON y XML offline (límite 5 MB).",
                     icon = Icons.Rounded.UploadFile,
                     iconTint = colors.primary,
-                    onClick = { csvImportLauncher.launch(arrayOf("text/*", "application/csv")) }
+                    onClick = { csvImportLauncher.launch(arrayOf("*/*")) }
                 )
                 NoctuaSurfaceDivider(startIndent = 52.dp)
                 NoctuaListRow(
                     title = if (isEn) "Export encrypted .noctuavault" else "Exportar respaldo .noctuavault",
-                    subtitle = if (isEn) "PBKDF2 310k + AES-256-GCM." else "PBKDF2 310k + AES-256-GCM.",
+                    subtitle = if (isEn) "Argon2id (64 MiB) + AES-256-GCM." else "Argon2id (64 MiB) + AES-256-GCM.",
                     icon = Icons.Rounded.FileDownload,
                     iconTint = colors.primary,
                     onClick = { exportBackupLauncher.launch("garras_backup.noctuavault") }
@@ -328,7 +376,7 @@ fun GarrasSettingsScreen(
                 NoctuaSurfaceDivider(startIndent = 52.dp)
                 NoctuaListRow(
                     title = if (isEn) "Import encrypted .noctuavault" else "Importar respaldo .noctuavault",
-                    subtitle = if (isEn) "Merge entries from a portable backup." else "Fusiona entradas de un respaldo portátil.",
+                    subtitle = if (isEn) "Supports v2 Argon2id & legacy v1 PBKDF2." else "Compatible con v2 Argon2id y v1 PBKDF2.",
                     icon = Icons.Rounded.FileUpload,
                     iconTint = colors.textSecondary,
                     onClick = { importBackupLauncher.launch(arrayOf("*/*")) }
@@ -346,7 +394,7 @@ fun GarrasSettingsScreen(
                 NoctuaSurfaceDivider(startIndent = 52.dp)
                 NoctuaListRow(
                     title = if (isEn) "About Garras & Support" else "Acerca de Garras y Soporte",
-                    subtitle = "v0.1.0 · Zero INTERNET · Noctua Security",
+                    subtitle = "v0.2.0-alpha · Zero INTERNET · Noctua Security",
                     icon = Icons.Rounded.Info,
                     iconTint = colors.primary,
                     onClick = onOpenAbout
@@ -379,6 +427,100 @@ fun GarrasSettingsScreen(
             }
         )
     }
+
+    if (showDuressDialog) {
+        DuressPinConfigDialog(
+            isEnglish = isEn,
+            flagSecureEnabled = settings.flagSecureEnabled,
+            onDismiss = { showDuressDialog = false },
+            onSave = { primary, duress ->
+                val ok = onConfigureDuressPin(primary, duress)
+                if (ok) showDuressDialog = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun DuressPinConfigDialog(
+    isEnglish: Boolean,
+    flagSecureEnabled: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (CharArray, CharArray) -> Unit
+) {
+    val colors = NoctuaThemeTokens.colors
+    var primaryPin by remember { mutableStateOf("") }
+    var duressPin by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = colors.surface,
+        title = {
+            if (flagSecureEnabled) {
+                val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+                SideEffect {
+                    window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                }
+            }
+            Text(
+                text = if (isEnglish) "Configure Duress PIN" else "Configurar PIN de coacción",
+                fontWeight = FontWeight.Bold,
+                color = colors.textPrimary
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = if (isEnglish) {
+                        "Primary PIN unlocks your real vault. Duress PIN opens an empty decoy vault without alerting anyone or exposing Autofill."
+                    } else {
+                        "El PIN principal abre tu bóveda real. El PIN de coacción abre una bóveda vacía señuelo sin alertar ni exponer Autofill."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textSecondary
+                )
+                OutlinedTextField(
+                    value = primaryPin,
+                    onValueChange = { primaryPin = it },
+                    label = { Text(if (isEnglish) "Primary PIN (4+ chars)" else "PIN principal (4+ caracteres)") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = duressPin,
+                    onValueChange = { duressPin = it },
+                    label = { Text(if (isEnglish) "Duress PIN (different)" else "PIN de coacción (distinto)") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(if (isEnglish) "Cancel" else "Cancelar", color = colors.textSecondary)
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val p = primaryPin.toCharArray()
+                    val d = duressPin.toCharArray()
+                    primaryPin = ""
+                    duressPin = ""
+                    onSave(p, d)
+                },
+                enabled = primaryPin.length >= 4 && duressPin.length >= 4 && primaryPin != duressPin,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = colors.primary,
+                    contentColor = colors.onPrimary
+                )
+            ) {
+                Text(if (isEnglish) "Save" else "Guardar", fontWeight = FontWeight.Bold)
+            }
+        }
+    )
 }
 
 @Composable

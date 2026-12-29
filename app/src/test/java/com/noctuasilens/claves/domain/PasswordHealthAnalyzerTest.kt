@@ -9,12 +9,17 @@ import org.junit.Test
 class PasswordHealthAnalyzerTest {
 
     @Test
-    fun `evaluate flags empty and common passwords as weak`() {
+    fun `evaluate flags empty and blacklisted common passwords as weak`() {
+        assertTrue("Blacklist should contain >= 300 entries", CommonPasswordsBlacklist.size >= 300)
         assertEquals(PasswordStrengthLevel.EMPTY, PasswordHealthAnalyzer.evaluate("").level)
 
         val common = PasswordHealthAnalyzer.evaluate("password123")
         assertEquals(PasswordStrengthLevel.WEAK, common.level)
         assertTrue(common.hasCommonPattern)
+
+        val spanishCommon = PasswordHealthAnalyzer.evaluate("contrasena")
+        assertEquals(PasswordStrengthLevel.WEAK, spanishCommon.level)
+        assertTrue(spanishCommon.hasCommonPattern)
 
         val seq = PasswordHealthAnalyzer.evaluate("qwerty123456")
         assertTrue(seq.hasCommonPattern)

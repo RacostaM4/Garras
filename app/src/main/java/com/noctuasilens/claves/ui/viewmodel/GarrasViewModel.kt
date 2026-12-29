@@ -6,6 +6,8 @@ import androidx.lifecycle.AndroidViewModel
 import com.noctuasilens.claves.autofill.GarrasVaultMemoryBridge
 import com.noctuasilens.claves.data.settings.SettingsRepository
 import com.noctuasilens.claves.data.storage.EncryptedPasswordVaultRepository
+import com.noctuasilens.claves.data.storage.ImportFormat
+import com.noctuasilens.claves.data.storage.UniversalPasswordImporter
 import com.noctuasilens.claves.data.storage.VaultCodec
 import com.noctuasilens.claves.domain.PasswordHealthAnalyzer
 import com.noctuasilens.claves.domain.VaultHealthReport
@@ -15,6 +17,9 @@ import com.noctuasilens.claves.domain.model.GarrasVaultSnapshot
 import com.noctuasilens.claves.domain.model.VaultEntry
 import com.noctuasilens.claves.domain.model.VaultEntryType
 import com.noctuasilens.core.crypto.CryptoWipe
+import com.noctuasilens.core.crypto.DuressPinManager
+import com.noctuasilens.core.crypto.DuressPinOutcome
+import com.noctuasilens.core.crypto.DuressPinRecord
 import com.noctuasilens.core.design.NoctuaThemeMode
 import com.noctuasilens.core.design.designsystem.NoctuaPersonality
 import com.noctuasilens.core.security.BiometricCapability
@@ -47,10 +52,13 @@ data class GarrasUiState(
     val searchQuery: String = "",
     val activeFilter: VaultFilter = VaultFilter.ALL,
     val isLocked: Boolean = false,
+    val isDuressMode: Boolean = false,
+    val duressPinConfigured: Boolean = false,
     val healthReport: VaultHealthReport = PasswordHealthAnalyzer.analyzeVault(emptyList()),
     val statusMessage: String? = null,
     val isReplayingOnboarding: Boolean = false,
-    val spotlightTrigger: Int = 0
+    val spotlightTrigger: Int = 0,
+    val pendingShortcutAction: String? = null
 ) {
     val isEnglish: Boolean
         get() = settings.language == GarrasLanguage.EN
@@ -86,9 +94,12 @@ class GarrasViewModel(application: Application) : AndroidViewModel(application) 
     private val vaultRepo = EncryptedPasswordVaultRepository(application)
 
     private val initialSettings = settingsRepo.load()
+    private var duressPinRecord: DuressPinRecord? =
+        DuressPinManager.decode(settingsRepo.loadDuressPinRecord())
     private val biometricAvailable =
         BiometricLockHelper.checkCapability(application) == BiometricCapability.AVAILABLE
-    private val startLocked = initialSettings.biometricLockEnabled && biometricAvailable
+    private val startLocked = (initialSettings.biometricLockEnabled && biometricAvailable) ||
+        (duressPinRecord != null)
 
     private var lockManager = InactivityLockManager(
         timeoutMs = initialSettings.autoLockTimeoutMs,
@@ -98,13 +109,15 @@ class GarrasViewModel(application: Application) : AndroidViewModel(application) 
     private val _uiState = MutableStateFlow(
         GarrasUiState(
             settings = initialSettings,
-            isLocked = startLocked
+            isLocked = startLocked,
+            duressPinConfigured = duressPinRecord != null
         )
     )
     val uiState: StateFlow<GarrasUiState> = _uiState.asStateFlow()
 
     init {
         GarrasVaultMemoryBridge.setAutofillEnabled(initialSettings.autofillEnabledInApp)
+        GarrasVaultMemoryBridge.setDuressMode(false)
         if (!startLocked) {
             loadVaultEntriesIntoMemory()
         } else {
@@ -114,16 +127,28 @@ class GarrasViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun loadVaultEntriesIntoMemory() {
         val loaded = runCatching { vaultRepo.loadSnapshot().entries }.getOrDefault(emptyList())
+        GarrasVaultMemoryBridge.setDuressMode(false)
         GarrasVaultMemoryBridge.updateUnlockedEntries(loaded)
         _uiState.update {
             it.copy(
                 entries = loaded,
+                isDuressMode = false,
                 healthReport = PasswordHealthAnalyzer.analyzeVault(loaded)
             )
         }
     }
 
     private fun persistEntries(entries: List<VaultEntry>) {
+        if (_uiState.value.isDuressMode) {
+            // Decoy mode: never mutate the real encrypted vault on disk or expose to Autofill.
+            _uiState.update {
+                it.copy(
+                    entries = entries,
+                    healthReport = PasswordHealthAnalyzer.analyzeVault(entries)
+                )
+            }
+            return
+        }
         runCatching { vaultRepo.saveSnapshot(GarrasVaultSnapshot(entries)) }
         GarrasVaultMemoryBridge.updateUnlockedEntries(entries)
         _uiState.update {
@@ -186,34 +211,111 @@ class GarrasViewModel(application: Application) : AndroidViewModel(application) 
     fun unlockVault() {
         lockManager.unlock()
         loadVaultEntriesIntoMemory()
-        _uiState.update { it.copy(isLocked = false) }
+        _uiState.update { it.copy(isLocked = false, isDuressMode = false) }
+    }
+
+    fun verifyUnlockPin(pin: CharArray): Boolean {
+        val record = duressPinRecord ?: return false
+        return try {
+            when (DuressPinManager.verify(record, pin)) {
+                DuressPinOutcome.PRIMARY_UNLOCK -> {
+                    unlockVault()
+                    true
+                }
+                DuressPinOutcome.DURESS_UNLOCK -> {
+                    lockManager.unlock()
+                    GarrasVaultMemoryBridge.setDuressMode(true)
+                    GarrasVaultMemoryBridge.clear()
+                    _uiState.update {
+                        it.copy(
+                            isLocked = false,
+                            isDuressMode = true,
+                            entries = emptyList(),
+                            activeScreen = GarrasScreen.HOME,
+                            healthReport = PasswordHealthAnalyzer.analyzeVault(emptyList())
+                        )
+                    }
+                    true
+                }
+                DuressPinOutcome.INVALID -> false
+            }
+        } finally {
+            CryptoWipe.wipe(pin)
+        }
+    }
+
+    fun configureDuressPin(primaryPin: CharArray, duressPin: CharArray): Boolean {
+        val isEn = _uiState.value.isEnglish
+        return try {
+            val record = DuressPinManager.createRecord(primaryPin = primaryPin, duressPin = duressPin)
+            duressPinRecord = record
+            settingsRepo.saveDuressPinRecord(DuressPinManager.encode(record))
+            _uiState.update { it.copy(duressPinConfigured = true) }
+            showStatus(
+                if (isEn) "Duress PIN configured"
+                else "PIN de coacción configurado"
+            )
+            true
+        } catch (e: Exception) {
+            showStatus(e.message ?: if (isEn) "Invalid PINs" else "PINs no válidos")
+            false
+        } finally {
+            CryptoWipe.wipe(primaryPin)
+            CryptoWipe.wipe(duressPin)
+        }
+    }
+
+    fun clearDuressPin() {
+        val isEn = _uiState.value.isEnglish
+        duressPinRecord = null
+        settingsRepo.saveDuressPinRecord(null)
+        _uiState.update { it.copy(duressPinConfigured = false, isDuressMode = false) }
+        showStatus(
+            if (isEn) "Duress PIN removed"
+            else "PIN de coacción eliminado"
+        )
+    }
+
+    fun setPendingShortcutAction(action: String?) {
+        if (!action.isNullOrBlank()) {
+            _uiState.update { it.copy(pendingShortcutAction = action, activeScreen = GarrasScreen.HOME) }
+        }
+    }
+
+    fun consumePendingShortcutAction() {
+        _uiState.update { it.copy(pendingShortcutAction = null) }
     }
 
     fun lockVaultNow() {
-        if (!_uiState.value.settings.biometricLockEnabled) return
+        if (!_uiState.value.settings.biometricLockEnabled && duressPinRecord == null) return
         lockManager.lockNow()
+        GarrasVaultMemoryBridge.setDuressMode(false)
         GarrasVaultMemoryBridge.clear()
-        _uiState.update { it.copy(isLocked = true, entries = emptyList()) }
+        _uiState.update { it.copy(isLocked = true, isDuressMode = false, entries = emptyList()) }
     }
 
     fun onUserInteraction() {
         lockManager.onUserInteraction()
-        if (lockManager.isLocked && _uiState.value.settings.biometricLockEnabled && !_uiState.value.isLocked) {
+        val lockingActive = _uiState.value.settings.biometricLockEnabled || duressPinRecord != null
+        if (lockManager.isLocked && lockingActive && !_uiState.value.isLocked) {
+            GarrasVaultMemoryBridge.setDuressMode(false)
             GarrasVaultMemoryBridge.clear()
-            _uiState.update { it.copy(isLocked = true, entries = emptyList()) }
+            _uiState.update { it.copy(isLocked = true, isDuressMode = false, entries = emptyList()) }
         }
     }
 
     fun onAppBackground() {
-        if (_uiState.value.settings.biometricLockEnabled) {
+        if (_uiState.value.settings.biometricLockEnabled || duressPinRecord != null) {
             lockManager.onBackground()
         }
     }
 
     fun onAppForeground() {
-        if (_uiState.value.settings.biometricLockEnabled && lockManager.onForeground()) {
+        val lockingActive = _uiState.value.settings.biometricLockEnabled || duressPinRecord != null
+        if (lockingActive && lockManager.onForeground()) {
+            GarrasVaultMemoryBridge.setDuressMode(false)
             GarrasVaultMemoryBridge.clear()
-            _uiState.update { it.copy(isLocked = true, entries = emptyList()) }
+            _uiState.update { it.copy(isLocked = true, isDuressMode = false, entries = emptyList()) }
         }
     }
 
@@ -274,21 +376,31 @@ class GarrasViewModel(application: Application) : AndroidViewModel(application) 
             val bytes = ctx.contentResolver.openInputStream(uri)?.use { stream ->
                 stream.readBytes()
             } ?: error("Empty stream")
-            val imported = VaultCodec.importCsv(bytes)
-            if (imported.isEmpty()) {
-                showStatus(if (isEn) "No valid entries found in CSV" else "No se encontraron entradas válidas en el CSV")
+            val result = UniversalPasswordImporter.detectAndImport(bytes, fileName = uri.lastPathSegment)
+            if (result.entries.isEmpty()) {
+                showStatus(
+                    if (isEn) "No valid entries found in file"
+                    else "No se encontraron entradas válidas en el archivo"
+                )
                 return
             }
-            val merged = _uiState.value.entries + imported
+            val merged = _uiState.value.entries + result.entries
             persistEntries(merged)
+            val formatLabel = when (result.format) {
+                ImportFormat.BITWARDEN_JSON -> "Bitwarden JSON"
+                ImportFormat.KEEPASS_XML -> "KeePass XML"
+                ImportFormat.KEEPASS_CSV -> "KeePass CSV"
+                ImportFormat.CHROME_CSV -> "CSV"
+                ImportFormat.UNKNOWN -> "file"
+            }
             showStatus(
-                if (isEn) "Imported ${imported.size} entries offline"
-                else "Se importaron ${imported.size} entradas offline"
+                if (isEn) "Imported ${result.entries.size} entries ($formatLabel)"
+                else "Se importaron ${result.entries.size} entradas ($formatLabel)"
             )
         }.onFailure { err ->
             showStatus(
-                if (isEn) "CSV import failed: ${err.message}"
-                else "Error al importar CSV: ${err.message}"
+                if (isEn) "Import failed: ${err.message}"
+                else "Error al importar: ${err.message}"
             )
         }
     }
@@ -306,8 +418,8 @@ class GarrasViewModel(application: Application) : AndroidViewModel(application) 
                 out.flush()
             } ?: error("Cannot open output stream")
             showStatus(
-                if (isEn) "Encrypted .noctuavault backup saved"
-                else "Respaldo cifrado .noctuavault guardado"
+                if (isEn) "Encrypted Argon2id .noctuavault backup saved"
+                else "Respaldo cifrado Argon2id .noctuavault guardado"
             )
         } catch (e: Exception) {
             showStatus(

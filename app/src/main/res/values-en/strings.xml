@@ -4,4 +4,8 @@
     <string name="autofill_username_fallback">Username</string>
     <string name="vault_unlock_title">Unlock Garras</string>
     <string name="vault_unlock_subtitle">Authenticate to access your encrypted vault</string>
+    <string name="shortcut_generator_short">Generator</string>
+    <string name="shortcut_generator_long">Open password generator</string>
+    <string name="shortcut_health_short">Health</string>
+    <string name="shortcut_health_long">Audit vault health</string>
 </resources>

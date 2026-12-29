@@ -4,4 +4,8 @@
     <string name="autofill_username_fallback">Usuario</string>
     <string name="vault_unlock_title">Desbloquear Garras</string>
     <string name="vault_unlock_subtitle">Autentícate para acceder a tu bóveda cifrada</string>
+    <string name="shortcut_generator_short">Generador</string>
+    <string name="shortcut_generator_long">Abrir generador seguro</string>
+    <string name="shortcut_health_short">Salud</string>
+    <string name="shortcut_health_long">Auditar salud de la bóveda</string>
 </resources>
