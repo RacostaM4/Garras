@@ -52,7 +52,7 @@ class VaultCodecTest {
             plaintext = VaultCodec.encodeSnapshotJson(snapshot),
             passphrase = "LegacyPass#2025".toCharArray(),
             aad = VaultCodec.BACKUP_AAD,
-            iterations = PassphraseKeyDerivation.MIN_ITERATIONS
+            iterations = PassphraseKeyDerivation.DEFAULT_ITERATIONS
         )
         val legacyRestored = VaultCodec.decryptBackup(legacyBytes, "LegacyPass#2025".toCharArray())
         assertEquals(snapshot, legacyRestored)
@@ -94,8 +94,18 @@ class VaultCodecTest {
     }
 
     @Test(expected = IllegalArgumentException::class)
-    fun `importCsv enforces 2MB size cap`() {
+    fun `importCsv enforces 5MB size cap aligned with UniversalPasswordImporter`() {
+        assertEquals(UniversalPasswordImporter.MAX_IMPORT_BYTES, VaultCodec.MAX_CSV_BYTES)
         val oversized = ByteArray(VaultCodec.MAX_CSV_BYTES + 1) { 'a'.code.toByte() }
         VaultCodec.importCsv(oversized)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun `importCsv enforces MAX_ENTRIES limit`() {
+        val sb = StringBuilder("name,url,username,password\n")
+        for (i in 0..VaultCodec.MAX_ENTRIES) {
+            sb.append("Site$i,https://site$i.example,u$i,p$i\n")
+        }
+        VaultCodec.importCsv(sb.toString().toByteArray(Charsets.UTF_8))
     }
 }

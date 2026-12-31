@@ -24,8 +24,9 @@ object VaultCodec {
     val VAULT_AAD: ByteArray = "com.noctuasilens.claves:vault:v1".toByteArray(Charsets.UTF_8)
     val BACKUP_AAD: ByteArray = "com.noctuasilens.claves:backup:v1".toByteArray(Charsets.UTF_8)
 
-    const val MAX_CSV_BYTES: Int = 2 * 1024 * 1024 // 2 MB cap
+    const val MAX_CSV_BYTES: Int = 5 * 1024 * 1024 // 5 MB cap (aligned with UniversalPasswordImporter)
     const val MAX_BACKUP_BYTES: Int = 10 * 1024 * 1024 // 10 MB cap
+    const val MAX_ENTRIES: Int = 2_000
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -38,7 +39,11 @@ object VaultCodec {
 
     fun decodeSnapshotJson(bytes: ByteArray): GarrasVaultSnapshot {
         val raw = String(bytes, Charsets.UTF_8)
-        return json.decodeFromString<GarrasVaultSnapshot>(raw)
+        val snapshot = json.decodeFromString<GarrasVaultSnapshot>(raw)
+        require(snapshot.entries.size <= MAX_ENTRIES) {
+            "Vault exceeds maximum allowed entries ($MAX_ENTRIES)"
+        }
+        return snapshot
     }
 
     fun encryptBackup(
@@ -132,6 +137,10 @@ object VaultCodec {
 
             if (title.isBlank() && username.isBlank() && password.isBlank()) continue
 
+            require(entries.size < MAX_ENTRIES) {
+                "CSV exceeds maximum allowed entries ($MAX_ENTRIES)"
+            }
+
             entries += VaultEntry(
                 id = UUID.randomUUID().toString(),
                 type = VaultEntryType.LOGIN,
@@ -184,12 +193,18 @@ object VaultCodec {
                     currentRow += field.toString()
                     field.setLength(0)
                     rows += currentRow.toList()
+                    require(rows.size <= MAX_ENTRIES + 1) {
+                        "CSV exceeds maximum allowed entries ($MAX_ENTRIES)"
+                    }
                     currentRow.clear()
                 }
                 ch == '\n' -> {
                     currentRow += field.toString()
                     field.setLength(0)
                     rows += currentRow.toList()
+                    require(rows.size <= MAX_ENTRIES + 1) {
+                        "CSV exceeds maximum allowed entries ($MAX_ENTRIES)"
+                    }
                     currentRow.clear()
                 }
                 else -> field.append(ch)
@@ -200,6 +215,9 @@ object VaultCodec {
         if (field.isNotEmpty() || currentRow.isNotEmpty()) {
             currentRow += field.toString()
             rows += currentRow.toList()
+            require(rows.size <= MAX_ENTRIES + 1) {
+                "CSV exceeds maximum allowed entries ($MAX_ENTRIES)"
+            }
         }
 
         return rows

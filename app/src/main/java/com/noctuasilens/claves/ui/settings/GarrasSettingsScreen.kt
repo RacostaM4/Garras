@@ -86,6 +86,7 @@ private enum class PassphraseDialogMode {
 fun GarrasSettingsScreen(
     settings: GarrasSettings,
     duressPinConfigured: Boolean = false,
+    isDuressMode: Boolean = false,
     onBack: () -> Unit,
     onLanguageSelected: (GarrasLanguage) -> Unit,
     onPersonalitySelected: (NoctuaPersonality) -> Unit,
@@ -313,10 +314,12 @@ fun GarrasSettingsScreen(
                     icon = Icons.Rounded.Pin,
                     iconTint = if (duressPinConfigured) colors.warning else colors.primary,
                     onClick = {
-                        if (duressPinConfigured) {
-                            onClearDuressPin()
-                        } else {
-                            showDuressDialog = true
+                        if (!isDuressMode) {
+                            if (duressPinConfigured) {
+                                onClearDuressPin()
+                            } else {
+                                showDuressDialog = true
+                            }
                         }
                     }
                 )
@@ -394,7 +397,7 @@ fun GarrasSettingsScreen(
                 NoctuaSurfaceDivider(startIndent = 52.dp)
                 NoctuaListRow(
                     title = if (isEn) "About Garras & Support" else "Acerca de Garras y Soporte",
-                    subtitle = "v0.2.0-alpha · Zero INTERNET · Noctua Security",
+                    subtitle = "v0.2.1-alpha · Zero INTERNET · Noctua Security",
                     icon = Icons.Rounded.Info,
                     iconTint = colors.primary,
                     onClick = onOpenAbout
@@ -533,6 +536,13 @@ private fun PassphrasePromptDialog(
 ) {
     val colors = NoctuaThemeTokens.colors
     var passphrase by remember { mutableStateOf("") }
+    var confirmPassphrase by remember { mutableStateOf("") }
+    val passphraseMismatch = isExport && confirmPassphrase.isNotEmpty() && passphrase != confirmPassphrase
+    val canConfirm = if (isExport) {
+        passphrase.length >= 8 && passphrase == confirmPassphrase
+    } else {
+        passphrase.length >= 4
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -558,10 +568,11 @@ private fun PassphrasePromptDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = if (isEnglish) {
-                        "Enter a strong passphrase for this .noctuavault file."
-                    } else {
-                        "Ingresa una frase de contraseña segura para este archivo .noctuavault."
+                    text = when {
+                        isExport && isEnglish -> "Enter a strong passphrase (at least 8 characters) for this .noctuavault file."
+                        isExport -> "Ingresa una contraseña segura (mínimo 8 caracteres) para este archivo .noctuavault."
+                        isEnglish -> "Enter the passphrase for this .noctuavault file."
+                        else -> "Ingresa la contraseña de este archivo .noctuavault."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.textSecondary
@@ -574,6 +585,24 @@ private fun PassphrasePromptDialog(
                     visualTransformation = PasswordVisualTransformation(),
                     modifier = Modifier.fillMaxWidth()
                 )
+                if (isExport) {
+                    OutlinedTextField(
+                        value = confirmPassphrase,
+                        onValueChange = { confirmPassphrase = it },
+                        label = { Text(if (isEnglish) "Confirm passphrase" else "Confirmar contraseña") },
+                        singleLine = true,
+                        isError = passphraseMismatch,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (passphraseMismatch) {
+                        Text(
+                            text = if (isEnglish) "Passphrases do not match" else "Las contraseñas no coinciden",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.danger
+                        )
+                    }
+                }
             }
         },
         dismissButton = {
@@ -586,9 +615,10 @@ private fun PassphrasePromptDialog(
                 onClick = {
                     val chars = passphrase.toCharArray()
                     passphrase = ""
+                    confirmPassphrase = ""
                     onConfirm(chars)
                 },
-                enabled = passphrase.length >= 4,
+                enabled = canConfirm,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = colors.primary,
                     contentColor = colors.onPrimary

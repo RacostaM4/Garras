@@ -29,6 +29,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.util.UUID
 
 enum class GarrasScreen {
@@ -53,7 +55,9 @@ data class GarrasUiState(
     val activeFilter: VaultFilter = VaultFilter.ALL,
     val isLocked: Boolean = false,
     val isDuressMode: Boolean = false,
+    val vaultLoadFailed: Boolean = false,
     val duressPinConfigured: Boolean = false,
+    val pinLockoutUntilMs: Long = 0L,
     val healthReport: VaultHealthReport = PasswordHealthAnalyzer.analyzeVault(emptyList()),
     val statusMessage: String? = null,
     val isReplayingOnboarding: Boolean = false,
@@ -96,6 +100,8 @@ class GarrasViewModel(application: Application) : AndroidViewModel(application) 
     private val initialSettings = settingsRepo.load()
     private var duressPinRecord: DuressPinRecord? =
         DuressPinManager.decode(settingsRepo.loadDuressPinRecord())
+    private var pinFailedAttempts: Int = settingsRepo.loadPinFailedAttempts()
+    private var pinLockoutUntilMs: Long = settingsRepo.loadPinLockoutUntilMs()
     private val biometricAvailable =
         BiometricLockHelper.checkCapability(application) == BiometricCapability.AVAILABLE
     private val startLocked = (initialSettings.biometricLockEnabled && biometricAvailable) ||
@@ -110,7 +116,8 @@ class GarrasViewModel(application: Application) : AndroidViewModel(application) 
         GarrasUiState(
             settings = initialSettings,
             isLocked = startLocked,
-            duressPinConfigured = duressPinRecord != null
+            duressPinConfigured = duressPinRecord != null,
+            pinLockoutUntilMs = pinLockoutUntilMs
         )
     )
     val uiState: StateFlow<GarrasUiState> = _uiState.asStateFlow()
@@ -126,20 +133,43 @@ class GarrasViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun loadVaultEntriesIntoMemory() {
-        val loaded = runCatching { vaultRepo.loadSnapshot().entries }.getOrDefault(emptyList())
-        GarrasVaultMemoryBridge.setDuressMode(false)
-        GarrasVaultMemoryBridge.updateUnlockedEntries(loaded)
-        _uiState.update {
-            it.copy(
-                entries = loaded,
-                isDuressMode = false,
-                healthReport = PasswordHealthAnalyzer.analyzeVault(loaded)
-            )
-        }
+        runCatching { vaultRepo.loadSnapshot().entries }
+            .onSuccess { loaded ->
+                GarrasVaultMemoryBridge.setDuressMode(false)
+                GarrasVaultMemoryBridge.updateUnlockedEntries(loaded)
+                _uiState.update {
+                    it.copy(
+                        entries = loaded,
+                        isDuressMode = false,
+                        vaultLoadFailed = false,
+                        healthReport = PasswordHealthAnalyzer.analyzeVault(loaded)
+                    )
+                }
+            }
+            .onFailure {
+                val isEn = _uiState.value.isEnglish
+                GarrasVaultMemoryBridge.setDuressMode(false)
+                GarrasVaultMemoryBridge.clear()
+                _uiState.update {
+                    it.copy(
+                        entries = emptyList(),
+                        isDuressMode = false,
+                        vaultLoadFailed = true,
+                        healthReport = PasswordHealthAnalyzer.analyzeVault(emptyList()),
+                        statusMessage = if (isEn) {
+                            "Could not decrypt vault. Writes disabled to protect existing data."
+                        } else {
+                            "No se pudo descifrar la bóveda. Se bloqueó el guardado para proteger tus datos."
+                        }
+                    )
+                }
+            }
     }
 
-    private fun persistEntries(entries: List<VaultEntry>) {
-        if (_uiState.value.isDuressMode) {
+    private fun persistEntries(entries: List<VaultEntry>): Boolean {
+        val state = _uiState.value
+        val isEn = state.isEnglish
+        if (state.isDuressMode) {
             // Decoy mode: never mutate the real encrypted vault on disk or expose to Autofill.
             _uiState.update {
                 it.copy(
@@ -147,16 +177,32 @@ class GarrasViewModel(application: Application) : AndroidViewModel(application) 
                     healthReport = PasswordHealthAnalyzer.analyzeVault(entries)
                 )
             }
-            return
+            return true
         }
-        runCatching { vaultRepo.saveSnapshot(GarrasVaultSnapshot(entries)) }
-        GarrasVaultMemoryBridge.updateUnlockedEntries(entries)
-        _uiState.update {
-            it.copy(
-                entries = entries,
-                healthReport = PasswordHealthAnalyzer.analyzeVault(entries)
+        if (state.vaultLoadFailed) {
+            showStatus(
+                if (isEn) "Vault is read-only after load error"
+                else "La bóveda está en solo lectura tras un error de carga"
             )
+            return false
         }
+        return runCatching { vaultRepo.saveSnapshot(GarrasVaultSnapshot(entries)) }
+            .onSuccess {
+                GarrasVaultMemoryBridge.updateUnlockedEntries(entries)
+                _uiState.update {
+                    it.copy(
+                        entries = entries,
+                        healthReport = PasswordHealthAnalyzer.analyzeVault(entries)
+                    )
+                }
+            }
+            .onFailure {
+                showStatus(
+                    if (isEn) "Could not save vault changes"
+                    else "No se pudieron guardar los cambios en la bóveda"
+                )
+            }
+            .isSuccess
     }
 
     fun navigateTo(screen: GarrasScreen) {
@@ -208,14 +254,50 @@ class GarrasViewModel(application: Application) : AndroidViewModel(application) 
         persistEntries(updated)
     }
 
+    private fun resetPinBackoff() {
+        pinFailedAttempts = 0
+        pinLockoutUntilMs = 0L
+        settingsRepo.clearPinBackoffState()
+    }
+
     fun unlockVault() {
+        resetPinBackoff()
         lockManager.unlock()
         loadVaultEntriesIntoMemory()
-        _uiState.update { it.copy(isLocked = false, isDuressMode = false) }
+        _uiState.update {
+            it.copy(
+                isLocked = false,
+                isDuressMode = false,
+                pinLockoutUntilMs = 0L,
+                statusMessage = if (it.vaultLoadFailed) it.statusMessage else null
+            )
+        }
     }
 
     fun verifyUnlockPin(pin: CharArray): Boolean {
-        val record = duressPinRecord ?: return false
+        val record = duressPinRecord ?: run {
+            CryptoWipe.wipe(pin)
+            return false
+        }
+        val now = System.currentTimeMillis()
+        val isEn = _uiState.value.isEnglish
+        if (pinLockoutUntilMs > now) {
+            CryptoWipe.wipe(pin)
+            val remainingMs = (pinLockoutUntilMs - now).coerceAtMost(PIN_MAX_COOLDOWN_MS)
+            val remainingSec = (remainingMs + 999L) / 1000L
+            _uiState.update {
+                it.copy(
+                    pinLockoutUntilMs = pinLockoutUntilMs,
+                    statusMessage = if (isEn) {
+                        "Too many attempts. Try again in ${remainingSec}s"
+                    } else {
+                        "Demasiados intentos. Reintenta en ${remainingSec}s"
+                    }
+                )
+            }
+            return false
+        }
+
         return try {
             when (DuressPinManager.verify(record, pin)) {
                 DuressPinOutcome.PRIMARY_UNLOCK -> {
@@ -223,6 +305,7 @@ class GarrasViewModel(application: Application) : AndroidViewModel(application) 
                     true
                 }
                 DuressPinOutcome.DURESS_UNLOCK -> {
+                    resetPinBackoff()
                     lockManager.unlock()
                     GarrasVaultMemoryBridge.setDuressMode(true)
                     GarrasVaultMemoryBridge.clear()
@@ -230,6 +313,8 @@ class GarrasViewModel(application: Application) : AndroidViewModel(application) 
                         it.copy(
                             isLocked = false,
                             isDuressMode = true,
+                            pinLockoutUntilMs = 0L,
+                            statusMessage = null,
                             entries = emptyList(),
                             activeScreen = GarrasScreen.HOME,
                             healthReport = PasswordHealthAnalyzer.analyzeVault(emptyList())
@@ -237,7 +322,29 @@ class GarrasViewModel(application: Application) : AndroidViewModel(application) 
                     }
                     true
                 }
-                DuressPinOutcome.INVALID -> false
+                DuressPinOutcome.INVALID -> {
+                    pinFailedAttempts += 1
+                    var statusMsg: String? = null
+                    if (pinFailedAttempts >= PIN_MAX_FREE_ATTEMPTS) {
+                        val exponent = (pinFailedAttempts - PIN_MAX_FREE_ATTEMPTS).coerceIn(0, 5)
+                        val cooldownMs = minOf(PIN_MAX_COOLDOWN_MS, PIN_BASE_COOLDOWN_MS shl exponent)
+                        pinLockoutUntilMs = now + cooldownMs
+                        val cooldownSec = cooldownMs / 1000L
+                        statusMsg = if (isEn) {
+                            "Too many attempts. Try again in ${cooldownSec}s"
+                        } else {
+                            "Demasiados intentos. Reintenta en ${cooldownSec}s"
+                        }
+                    }
+                    settingsRepo.savePinBackoffState(pinFailedAttempts, pinLockoutUntilMs)
+                    _uiState.update {
+                        it.copy(
+                            pinLockoutUntilMs = pinLockoutUntilMs,
+                            statusMessage = statusMsg
+                        )
+                    }
+                    false
+                }
             }
         } finally {
             CryptoWipe.wipe(pin)
@@ -245,6 +352,11 @@ class GarrasViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun configureDuressPin(primaryPin: CharArray, duressPin: CharArray): Boolean {
+        if (_uiState.value.isDuressMode) {
+            CryptoWipe.wipe(primaryPin)
+            CryptoWipe.wipe(duressPin)
+            return false
+        }
         val isEn = _uiState.value.isEnglish
         return try {
             val record = DuressPinManager.createRecord(primaryPin = primaryPin, duressPin = duressPin)
@@ -256,8 +368,11 @@ class GarrasViewModel(application: Application) : AndroidViewModel(application) 
                 else "PIN de coacción configurado"
             )
             true
-        } catch (e: Exception) {
-            showStatus(e.message ?: if (isEn) "Invalid PINs" else "PINs no válidos")
+        } catch (_: Exception) {
+            showStatus(
+                if (isEn) "Invalid PINs (use different PINs of at least 4 characters)"
+                else "PINs no válidos (usa PINs distintos de al menos 4 caracteres)"
+            )
             false
         } finally {
             CryptoWipe.wipe(primaryPin)
@@ -266,6 +381,9 @@ class GarrasViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun clearDuressPin() {
+        if (_uiState.value.isDuressMode) {
+            return
+        }
         val isEn = _uiState.value.isEnglish
         duressPinRecord = null
         settingsRepo.saveDuressPinRecord(null)
@@ -369,12 +487,28 @@ class GarrasViewModel(application: Application) : AndroidViewModel(application) 
         updateSettings { it.copy(spotlightTourCompleted = true) }
     }
 
+    private fun readBytesWithLimit(stream: InputStream, maxBytes: Int): ByteArray {
+        val buffer = ByteArray(8 * 1024)
+        val output = ByteArrayOutputStream()
+        var total = 0
+        while (true) {
+            val read = stream.read(buffer)
+            if (read < 0) break
+            if (read > maxBytes - total) {
+                throw IllegalArgumentException("File exceeds maximum allowed size")
+            }
+            total += read
+            output.write(buffer, 0, read)
+        }
+        return output.toByteArray()
+    }
+
     fun importCsvFromUri(uri: Uri) {
         val ctx = getApplication<Application>()
         val isEn = _uiState.value.isEnglish
         runCatching {
             val bytes = ctx.contentResolver.openInputStream(uri)?.use { stream ->
-                stream.readBytes()
+                readBytesWithLimit(stream, UniversalPasswordImporter.MAX_IMPORT_BYTES)
             } ?: error("Empty stream")
             val result = UniversalPasswordImporter.detectAndImport(bytes, fileName = uri.lastPathSegment)
             if (result.entries.isEmpty()) {
@@ -385,7 +519,7 @@ class GarrasViewModel(application: Application) : AndroidViewModel(application) 
                 return
             }
             val merged = _uiState.value.entries + result.entries
-            persistEntries(merged)
+            if (!persistEntries(merged)) return
             val formatLabel = when (result.format) {
                 ImportFormat.BITWARDEN_JSON -> "Bitwarden JSON"
                 ImportFormat.KEEPASS_XML -> "KeePass XML"
@@ -397,10 +531,10 @@ class GarrasViewModel(application: Application) : AndroidViewModel(application) 
                 if (isEn) "Imported ${result.entries.size} entries ($formatLabel)"
                 else "Se importaron ${result.entries.size} entradas ($formatLabel)"
             )
-        }.onFailure { err ->
+        }.onFailure {
             showStatus(
-                if (isEn) "Import failed: ${err.message}"
-                else "Error al importar: ${err.message}"
+                if (isEn) "Import failed: invalid or oversized file"
+                else "Error al importar: archivo inválido o demasiado grande"
             )
         }
     }
@@ -421,10 +555,10 @@ class GarrasViewModel(application: Application) : AndroidViewModel(application) 
                 if (isEn) "Encrypted Argon2id .noctuavault backup saved"
                 else "Respaldo cifrado Argon2id .noctuavault guardado"
             )
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             showStatus(
-                if (isEn) "Export failed: ${e.message}"
-                else "Error al exportar: ${e.message}"
+                if (isEn) "Export failed. Check destination and passphrase."
+                else "Error al exportar. Verifica el destino y la contraseña."
             )
         } finally {
             CryptoWipe.wipe(passphrase)
@@ -435,12 +569,13 @@ class GarrasViewModel(application: Application) : AndroidViewModel(application) 
         val ctx = getApplication<Application>()
         val isEn = _uiState.value.isEnglish
         try {
-            val bytes = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                ?: error("Empty stream")
+            val bytes = ctx.contentResolver.openInputStream(uri)?.use { stream ->
+                readBytesWithLimit(stream, VaultCodec.MAX_BACKUP_BYTES)
+            } ?: error("Empty stream")
             val snapshot = VaultCodec.decryptBackup(bytes, passphrase)
             val existingIds = _uiState.value.entries.map { it.id }.toSet()
             val newEntries = snapshot.entries.filterNot { it.id in existingIds }
-            persistEntries(_uiState.value.entries + newEntries)
+            if (!persistEntries(_uiState.value.entries + newEntries)) return
             showStatus(
                 if (isEn) "Restored ${newEntries.size} entries from backup"
                 else "Se restauraron ${newEntries.size} entradas del respaldo"
@@ -453,5 +588,11 @@ class GarrasViewModel(application: Application) : AndroidViewModel(application) 
         } finally {
             CryptoWipe.wipe(passphrase)
         }
+    }
+
+    companion object {
+        private const val PIN_MAX_FREE_ATTEMPTS = 5
+        private const val PIN_BASE_COOLDOWN_MS = 30_000L
+        private const val PIN_MAX_COOLDOWN_MS = 15L * 60L * 1000L
     }
 }

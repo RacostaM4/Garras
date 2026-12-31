@@ -47,4 +47,24 @@ class EmbeddedTotpGeneratorTest {
         assertNull(EmbeddedTotpGenerator.generate("not-base32-!!"))
         assertNull(EmbeddedTotpGenerator.generate("otpauth://totp/Test?issuer=NoSecret"))
     }
+
+    @Test
+    fun `rejects unknown algorithm instead of falling back to SHA1`() {
+        val md5Uri = "otpauth://totp/Noctua:test?secret=$rfcSecretBase32&algorithm=MD5"
+        val unknownUri = "otpauth://totp/Noctua:test?secret=$rfcSecretBase32&algorithm=SHA3"
+        assertNull(EmbeddedTotpGenerator.parseConfig(md5Uri))
+        assertNull(EmbeddedTotpGenerator.generate(md5Uri, unixTimeSeconds = 59L))
+        assertNull(EmbeddedTotpGenerator.parseConfig(unknownUri))
+        assertNull(EmbeddedTotpGenerator.generate(unknownUri, unixTimeSeconds = 59L))
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun `generateHotp throws for unsupported algorithm`() {
+        EmbeddedTotpGenerator.generateHotp(
+            keyBytes = "12345678901234567890".toByteArray(Charsets.US_ASCII),
+            counter = 1L,
+            digits = 6,
+            algorithm = "MD5"
+        )
+    }
 }

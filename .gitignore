@@ -15,3 +15,16 @@ play-service-account.json
 *.apk
 *.aab
 *.noctuavault
+
+# Noctua Security — secretos, binarios y artefactos internos
+*.p12
+*.pfx
+local.properties
+.env
+.env.*
+.kotlin/
+GEMINI.md
+AGENTS.md
+.agent*/
+_agent*/
+CHANGELOG_PROXIMA_*.md

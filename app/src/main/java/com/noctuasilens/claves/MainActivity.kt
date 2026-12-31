@@ -89,13 +89,15 @@ class MainActivity : FragmentActivity() {
                                 }
                             }
 
-                            LaunchedEffect(Unit) {
-                                promptBiometric()
+                            LaunchedEffect(uiState.settings.biometricLockEnabled) {
+                                if (uiState.settings.biometricLockEnabled) {
+                                    promptBiometric()
+                                }
                             }
 
                             VaultLockScreen(
                                 isEnglish = isEn,
-                                statusMessage = lockError,
+                                statusMessage = lockError ?: uiState.statusMessage,
                                 duressPinConfigured = uiState.duressPinConfigured,
                                 onUnlockClick = promptBiometric,
                                 onVerifyPin = { chars ->
@@ -119,8 +121,8 @@ class MainActivity : FragmentActivity() {
                                 NoctuaAboutConfig(
                                     brand = NoctuaAppBrand.GARRAS,
                                     appName = "Garras",
-                                    versionName = "0.2.0-alpha",
-                                    versionCode = 2,
+                                    versionName = "0.2.1-alpha",
+                                    versionCode = 3,
                                     privacyPolicyUrl = "https://racostam4.github.io/Garras/privacy.html",
                                     repositoryUrl = "https://github.com/RacostaM4/Garras",
                                     internetPermissionDeclared = false,
@@ -175,6 +177,7 @@ class MainActivity : FragmentActivity() {
                             GarrasSettingsScreen(
                                 settings = uiState.settings,
                                 duressPinConfigured = uiState.duressPinConfigured,
+                                isDuressMode = uiState.isDuressMode,
                                 onBack = { viewModel.navigateTo(GarrasScreen.HOME) },
                                 onLanguageSelected = viewModel::setLanguage,
                                 onPersonalitySelected = viewModel::setPersonality,
@@ -254,6 +257,7 @@ class MainActivity : FragmentActivity() {
                 iconRes = R.mipmap.ic_launcher,
                 intent = Intent(this, MainActivity::class.java).apply {
                     action = Intent.ACTION_VIEW
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
                     putExtra(EXTRA_SHORTCUT_ACTION, "generator")
                 }
             ),
@@ -264,6 +268,7 @@ class MainActivity : FragmentActivity() {
                 iconRes = R.mipmap.ic_launcher,
                 intent = Intent(this, MainActivity::class.java).apply {
                     action = Intent.ACTION_VIEW
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
                     putExtra(EXTRA_SHORTCUT_ACTION, "health")
                 }
             )

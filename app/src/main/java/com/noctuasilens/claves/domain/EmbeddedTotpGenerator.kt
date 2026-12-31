@@ -50,14 +50,22 @@ object EmbeddedTotpGenerator {
                     .toMap()
 
                 val secret = sanitizeBase32(params["secret"].orEmpty())
-                if (secret.isEmpty() || decodeBase32(secret).isEmpty()) return null
+                if (secret.isEmpty()) return null
+                val decoded = decodeBase32(secret)
+                try {
+                    if (decoded.isEmpty()) return null
+                } finally {
+                    decoded.fill(0)
+                }
 
                 val digits = params["digits"]?.toIntOrNull()?.takeIf { it in 6..8 } ?: 6
                 val period = params["period"]?.toIntOrNull()?.takeIf { it in 10..120 } ?: 30
-                val algo = when (params["algorithm"]?.uppercase(Locale.US)) {
-                    "SHA256" -> "SHA256"
-                    "SHA512" -> "SHA512"
-                    else -> "SHA1"
+                val rawAlgo = params["algorithm"]?.uppercase(Locale.US)
+                val algo = when {
+                    rawAlgo.isNullOrBlank() || rawAlgo == "SHA1" -> "SHA1"
+                    rawAlgo == "SHA256" -> "SHA256"
+                    rawAlgo == "SHA512" -> "SHA512"
+                    else -> return null
                 }
 
                 TotpConfig(
@@ -70,7 +78,13 @@ object EmbeddedTotpGenerator {
         }
 
         val cleaned = sanitizeBase32(trimmed)
-        if (cleaned.isEmpty() || decodeBase32(cleaned).isEmpty()) return null
+        if (cleaned.isEmpty()) return null
+        val decoded = decodeBase32(cleaned)
+        try {
+            if (decoded.isEmpty()) return null
+        } finally {
+            decoded.fill(0)
+        }
         return TotpConfig(secretBase32 = cleaned)
     }
 
@@ -85,16 +99,20 @@ object EmbeddedTotpGenerator {
         val keyBytes = decodeBase32(config.secretBase32)
         if (keyBytes.isEmpty()) return null
 
-        val period = config.periodSeconds.toLong()
-        val counter = Math.floorDiv(unixTimeSeconds, period)
-        val remaining = (period - Math.floorMod(unixTimeSeconds, period)).toInt()
-        val code = generateHotp(keyBytes, counter, config.digits, config.algorithm)
+        return try {
+            val period = config.periodSeconds.toLong()
+            val counter = Math.floorDiv(unixTimeSeconds, period)
+            val remaining = (period - Math.floorMod(unixTimeSeconds, period)).toInt()
+            val code = generateHotp(keyBytes, counter, config.digits, config.algorithm)
 
-        return TotpCode(
-            code = code,
-            remainingSeconds = remaining,
-            periodSeconds = config.periodSeconds
-        )
+            TotpCode(
+                code = code,
+                remainingSeconds = remaining,
+                periodSeconds = config.periodSeconds
+            )
+        } finally {
+            keyBytes.fill(0)
+        }
     }
 
     /**
@@ -115,9 +133,10 @@ object EmbeddedTotpGenerator {
         algorithm: String = "SHA1"
     ): String {
         val jcaAlgo = when (algorithm.uppercase(Locale.US)) {
+            "SHA1" -> "HmacSHA1"
             "SHA256" -> "HmacSHA256"
             "SHA512" -> "HmacSHA512"
-            else -> "HmacSHA1"
+            else -> throw IllegalArgumentException("Unsupported TOTP algorithm: $algorithm")
         }
         val counterBytes = ByteBuffer.allocate(8).putLong(counter).array()
         val mac = Mac.getInstance(jcaAlgo)

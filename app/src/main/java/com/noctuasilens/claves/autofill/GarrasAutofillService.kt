@@ -16,16 +16,15 @@ import android.view.autofill.AutofillId
 import android.view.autofill.AutofillValue
 import android.widget.RemoteViews
 import com.noctuasilens.claves.R
-import com.noctuasilens.claves.domain.EmbeddedTotpGenerator
-import com.noctuasilens.core.security.SensitiveClipboardHelper
 import java.util.Locale
 
 /**
  * Native 100% offline Android [AutofillService] for Garras.
  *
  * Fails closed: returns `null` when the vault is locked, when duress decoy mode
- * is active, when autofill is disabled in Garras settings, or when no entry
- * strictly matches the target package/domain.
+ * is active, when autofill is disabled in Garras settings, when multiple distinct
+ * domains appear in the same request, or when no entry strictly matches the target
+ * package/domain/scheme.
  */
 class GarrasAutofillService : AutofillService() {
 
@@ -47,14 +46,15 @@ class GarrasAutofillService : AutofillService() {
         }
 
         val parsed = parseAssistStructure(structure)
-        if (parsed.usernameIds.isEmpty() && parsed.passwordIds.isEmpty()) {
+        if (parsed.hasDomainConflict || (parsed.usernameIds.isEmpty() && parsed.passwordIds.isEmpty())) {
             callback.onSuccess(null)
             return
         }
 
         val target = AutofillTarget(
             packageName = parsed.packageName,
-            webDomain = parsed.webDomain
+            webDomain = parsed.webDomain,
+            webScheme = parsed.webScheme
         )
         val matches = GarrasVaultMemoryBridge.findMatches(target)
         if (matches.isEmpty()) {
@@ -112,52 +112,86 @@ class GarrasAutofillService : AutofillService() {
         callback.onSuccess()
     }
 
+    private data class DiscoveredField(
+        val id: AutofillId,
+        val webDomain: String?,
+        val webScheme: String?
+    )
+
     private data class ParsedForm(
         val packageName: String? = null,
         val webDomain: String? = null,
+        val webScheme: String? = null,
         val usernameIds: List<AutofillId> = emptyList(),
-        val passwordIds: List<AutofillId> = emptyList()
+        val passwordIds: List<AutofillId> = emptyList(),
+        val hasDomainConflict: Boolean = false
     )
 
     private fun parseAssistStructure(structure: AssistStructure): ParsedForm {
-        val usernameIds = mutableListOf<AutofillId>()
-        val passwordIds = mutableListOf<AutofillId>()
-        var foundDomain: String? = null
+        val usernameFields = mutableListOf<DiscoveredField>()
+        val passwordFields = mutableListOf<DiscoveredField>()
+        val visitedCounter = intArrayOf(0)
         val pkgName = structure.activityComponent?.packageName
+        val windowCount = structure.windowNodeCount.coerceAtMost(MAX_WINDOWS)
 
-        for (i in 0 until structure.windowNodeCount) {
+        for (i in 0 until windowCount) {
+            if (visitedCounter[0] >= MAX_VISITED_NODES) break
             val root = structure.getWindowNodeAt(i).rootViewNode ?: continue
             traverseNode(
                 node = root,
-                usernameIds = usernameIds,
-                passwordIds = passwordIds,
-                onDomain = { domain ->
-                    if (foundDomain == null && domain.isNotBlank()) {
-                        foundDomain = domain
-                    }
-                }
+                currentDomain = null,
+                currentScheme = null,
+                usernameFields = usernameFields,
+                passwordFields = passwordFields,
+                depth = 0,
+                visitedCounter = visitedCounter
             )
+        }
+
+        val allFields = usernameFields + passwordFields
+        val distinctDomains = allFields.mapNotNull { it.webDomain }.toSet()
+        val hasMixedWebAndNative = distinctDomains.isNotEmpty() && allFields.any { it.webDomain == null }
+        val hasDomainConflict = distinctDomains.size > 1 || hasMixedWebAndNative
+
+        val distinctSchemes = allFields.mapNotNull { it.webScheme }.toSet()
+        val effectiveScheme = when {
+            distinctSchemes.contains("http") -> "http"
+            else -> distinctSchemes.firstOrNull()
         }
 
         return ParsedForm(
             packageName = pkgName,
-            webDomain = foundDomain,
-            usernameIds = usernameIds,
-            passwordIds = passwordIds
+            webDomain = distinctDomains.singleOrNull(),
+            webScheme = effectiveScheme,
+            usernameIds = usernameFields.map { it.id },
+            passwordIds = passwordFields.map { it.id },
+            hasDomainConflict = hasDomainConflict
         )
     }
 
     private fun traverseNode(
         node: AssistStructure.ViewNode,
-        usernameIds: MutableList<AutofillId>,
-        passwordIds: MutableList<AutofillId>,
-        onDomain: (String) -> Unit,
+        currentDomain: String?,
+        currentScheme: String?,
+        usernameFields: MutableList<DiscoveredField>,
+        passwordFields: MutableList<DiscoveredField>,
         depth: Int = 0,
-        visitedCounter: IntArray = intArrayOf(0)
+        visitedCounter: IntArray
     ) {
-        if (depth > 64 || visitedCounter[0] >= 2_000) return
+        if (depth > MAX_DEPTH || visitedCounter[0] >= MAX_VISITED_NODES) return
         visitedCounter[0] += 1
-        node.webDomain?.let { onDomain(it) }
+
+        val rawNodeDomain = node.webDomain?.takeIf { it.isNotBlank() }
+        val normalizedNodeDomain = rawNodeDomain?.let {
+            AutofillTargetMatcher.normalizeDomain(it) ?: it.trim().lowercase(Locale.US)
+        }
+        val nodeScheme = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            node.webScheme?.takeIf { it.isNotBlank() }?.trim()?.lowercase(Locale.US)
+        } else {
+            null
+        }
+        val effectiveDomain = normalizedNodeDomain ?: currentDomain
+        val effectiveScheme = if (normalizedNodeDomain != null) nodeScheme else (nodeScheme ?: currentScheme)
 
         val autofillId = node.autofillId
         if (autofillId != null && node.autofillType == View.AUTOFILL_TYPE_TEXT) {
@@ -197,16 +231,30 @@ class GarrasAutofillService : AutofillService() {
                 )
 
             when {
-                isPassword -> passwordIds += autofillId
-                isUsername -> usernameIds += autofillId
+                isPassword -> passwordFields += DiscoveredField(autofillId, effectiveDomain, effectiveScheme)
+                isUsername -> usernameFields += DiscoveredField(autofillId, effectiveDomain, effectiveScheme)
             }
         }
 
         for (i in 0 until node.childCount) {
-            if (visitedCounter[0] >= 2_000) break
+            if (visitedCounter[0] >= MAX_VISITED_NODES) break
             node.getChildAt(i)?.let { child ->
-                traverseNode(child, usernameIds, passwordIds, onDomain, depth + 1, visitedCounter)
+                traverseNode(
+                    node = child,
+                    currentDomain = effectiveDomain,
+                    currentScheme = effectiveScheme,
+                    usernameFields = usernameFields,
+                    passwordFields = passwordFields,
+                    depth = depth + 1,
+                    visitedCounter = visitedCounter
+                )
             }
         }
+    }
+
+    companion object {
+        private const val MAX_WINDOWS = 20
+        private const val MAX_DEPTH = 64
+        private const val MAX_VISITED_NODES = 2_000
     }
 }

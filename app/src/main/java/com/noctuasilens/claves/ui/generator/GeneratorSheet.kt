@@ -46,6 +46,7 @@ import com.noctuasilens.core.design.NoctuaThemeTokens
 import com.noctuasilens.core.design.designsystem.NoctuaPanel
 import com.noctuasilens.core.design.designsystem.NoctuaSegmentedFilter
 import com.noctuasilens.core.design.designsystem.rememberNoctuaHaptics
+import com.noctuasilens.core.security.DialogSecureScreenEffect
 import com.noctuasilens.core.security.SensitiveClipboardHelper
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -53,6 +54,7 @@ import com.noctuasilens.core.security.SensitiveClipboardHelper
 fun GeneratorSheet(
     language: GarrasLanguage,
     clipboardAutoClearMs: Long,
+    flagSecureEnabled: Boolean = true,
     onDismiss: () -> Unit,
     onCopied: (String) -> Unit
 ) {
@@ -115,6 +117,7 @@ fun GeneratorSheet(
         onDismissRequest = onDismiss,
         containerColor = colors.surface
     ) {
+        DialogSecureScreenEffect(enabled = flagSecureEnabled)
         Column(
             modifier = Modifier
                 .fillMaxWidth()

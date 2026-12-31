@@ -607,6 +607,7 @@ fun GarrasHomeScreen(
         GeneratorSheet(
             language = uiState.settings.language,
             clipboardAutoClearMs = uiState.settings.clipboardAutoClearMs,
+            flagSecureEnabled = uiState.settings.flagSecureEnabled,
             onDismiss = { showGenerator = false },
             onCopied = { msg ->
                 showGenerator = false
@@ -619,6 +620,7 @@ fun GarrasHomeScreen(
         VaultHealthSheet(
             report = uiState.healthReport,
             isEnglish = isEn,
+            flagSecureEnabled = uiState.settings.flagSecureEnabled,
             onDismiss = { showHealth = false },
             onSelectEntry = { entryId ->
                 showHealth = false

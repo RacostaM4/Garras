@@ -70,6 +70,24 @@ class SettingsRepository(context: Context) {
         }.apply()
     }
 
+    fun loadPinFailedAttempts(): Int = prefs.getInt(KEY_PIN_FAILED_ATTEMPTS, 0)
+
+    fun loadPinLockoutUntilMs(): Long = prefs.getLong(KEY_PIN_LOCKOUT_UNTIL_MS, 0L)
+
+    fun savePinBackoffState(failedAttempts: Int, lockoutUntilMs: Long) {
+        prefs.edit()
+            .putInt(KEY_PIN_FAILED_ATTEMPTS, failedAttempts)
+            .putLong(KEY_PIN_LOCKOUT_UNTIL_MS, lockoutUntilMs)
+            .apply()
+    }
+
+    fun clearPinBackoffState() {
+        prefs.edit()
+            .remove(KEY_PIN_FAILED_ATTEMPTS)
+            .remove(KEY_PIN_LOCKOUT_UNTIL_MS)
+            .apply()
+    }
+
     companion object {
         private const val PREFS_NAME = "garras_settings"
         private const val KEY_LANGUAGE = "language"
@@ -83,5 +101,7 @@ class SettingsRepository(context: Context) {
         private const val KEY_ONBOARDING_DONE = "onboarding_done"
         private const val KEY_SPOTLIGHT_DONE = "spotlight_done"
         private const val KEY_DURESS_PIN_RECORD = "duress_pin_record_v1"
+        private const val KEY_PIN_FAILED_ATTEMPTS = "pin_failed_attempts"
+        private const val KEY_PIN_LOCKOUT_UNTIL_MS = "pin_lockout_until_ms"
     }
 }

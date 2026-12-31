@@ -16,6 +16,7 @@ import java.util.UUID
 import javax.xml.XMLConstants
 import javax.xml.parsers.DocumentBuilderFactory
 import org.xml.sax.InputSource
+import org.xml.sax.SAXException
 import org.w3c.dom.Element
 
 enum class ImportFormat {
@@ -42,6 +43,13 @@ data class UniversalImportResult(
 object UniversalPasswordImporter {
 
     const val MAX_IMPORT_BYTES: Int = 5 * 1024 * 1024 // 5 MB safety limit
+    const val MAX_ENTRIES: Int = 2_000
+
+    private fun enforceTextByteLimit(text: String) {
+        require(text.length <= MAX_IMPORT_BYTES && text.toByteArray(Charsets.UTF_8).size <= MAX_IMPORT_BYTES) {
+            "Import file exceeds maximum allowed size ($MAX_IMPORT_BYTES bytes)"
+        }
+    }
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -80,6 +88,7 @@ object UniversalPasswordImporter {
     }
 
     fun importBitwardenJson(text: String, nowMs: Long = System.currentTimeMillis()): List<VaultEntry> {
+        enforceTextByteLimit(text)
         val root = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()
             ?: return emptyList()
 
@@ -107,6 +116,9 @@ object UniversalPasswordImporter {
 
             when (itemType) {
                 1 -> { // Login
+                    require(results.size < MAX_ENTRIES) {
+                        "Import exceeds maximum allowed entries ($MAX_ENTRIES)"
+                    }
                     val login = obj["login"]?.jsonObject
                     val username = login?.get("username")?.jsonPrimitive?.contentOrNull.orEmpty().trim()
                     val password = login?.get("password")?.jsonPrimitive?.contentOrNull.orEmpty()
@@ -134,6 +146,9 @@ object UniversalPasswordImporter {
                 }
 
                 2 -> { // Secure note
+                    require(results.size < MAX_ENTRIES) {
+                        "Import exceeds maximum allowed entries ($MAX_ENTRIES)"
+                    }
                     results += VaultEntry(
                         id = UUID.randomUUID().toString(),
                         type = VaultEntryType.NOTE,
@@ -147,6 +162,9 @@ object UniversalPasswordImporter {
                 }
 
                 3 -> { // Card
+                    require(results.size < MAX_ENTRIES) {
+                        "Import exceeds maximum allowed entries ($MAX_ENTRIES)"
+                    }
                     val card = obj["card"]?.jsonObject
                     val holder = card?.get("cardholderName")?.jsonPrimitive?.contentOrNull.orEmpty().trim()
                     val number = card?.get("number")?.jsonPrimitive?.contentOrNull.orEmpty().trim()
@@ -181,6 +199,7 @@ object UniversalPasswordImporter {
     }
 
     fun importKeePassCsv(text: String, nowMs: Long = System.currentTimeMillis()): List<VaultEntry> {
+        enforceTextByteLimit(text)
         val rows = parseCsvRows(text)
         if (rows.size < 2) return emptyList()
 
@@ -211,6 +230,10 @@ object UniversalPasswordImporter {
 
             if (title.isBlank() && username.isBlank() && password.isBlank()) continue
 
+            require(results.size < MAX_ENTRIES) {
+                "Import exceeds maximum allowed entries ($MAX_ENTRIES)"
+            }
+
             results += VaultEntry(
                 id = UUID.randomUUID().toString(),
                 type = VaultEntryType.LOGIN,
@@ -229,17 +252,31 @@ object UniversalPasswordImporter {
     }
 
     fun importKeePassXml(text: String, nowMs: Long = System.currentTimeMillis()): List<VaultEntry> {
-        val factory = DocumentBuilderFactory.newInstance().apply {
-            isNamespaceAware = false
-            isExpandEntityReferences = false
-            runCatching { setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true) }
-            runCatching { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
-            runCatching { setFeature("http://xml.org/sax/features/external-general-entities", false) }
-            runCatching { setFeature("http://xml.org/sax/features/external-parameter-entities", false) }
+        enforceTextByteLimit(text)
+        val upper = text.uppercase(Locale.US)
+        if (upper.contains("<!DOCTYPE") || upper.contains("<!ENTITY")) {
+            throw IllegalArgumentException("XML DTD/ENTITY declarations are not allowed")
+        }
+
+        val factory = DocumentBuilderFactory.newInstance()
+        factory.isNamespaceAware = false
+        factory.isExpandEntityReferences = false
+        factory.isXIncludeAware = false
+        factory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true)
+        factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+        factory.setFeature("http://xml.org/sax/features/external-general-entities", false)
+        factory.setFeature("http://xml.org/sax/features/external-parameter-entities", false)
+        factory.setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false)
+        runCatching { factory.setAttribute("http://javax.xml.XMLConstants/property/accessExternalDTD", "") }
+        runCatching { factory.setAttribute("http://javax.xml.XMLConstants/property/accessExternalSchema", "") }
+
+        val builder = factory.newDocumentBuilder()
+        builder.setEntityResolver { _, _ ->
+            throw SAXException("External XML entities are disabled")
         }
 
         val doc = runCatching {
-            factory.newDocumentBuilder().parse(InputSource(StringReader(text)))
+            builder.parse(InputSource(StringReader(text)))
         }.getOrNull() ?: return emptyList()
 
         val entryNodes = doc.getElementsByTagName("Entry")
@@ -279,6 +316,10 @@ object UniversalPasswordImporter {
             val totp = fields["otp"].orEmpty().ifBlank { fields["totp"].orEmpty() }.trim()
 
             if (title.isBlank() && username.isBlank() && password.isBlank()) continue
+
+            require(results.size < MAX_ENTRIES) {
+                "Import exceeds maximum allowed entries ($MAX_ENTRIES)"
+            }
 
             results += VaultEntry(
                 id = UUID.randomUUID().toString(),
@@ -348,12 +389,18 @@ object UniversalPasswordImporter {
                     currentRow += field.toString()
                     field.setLength(0)
                     rows += currentRow.toList()
+                    require(rows.size <= MAX_ENTRIES + 1) {
+                        "Import exceeds maximum allowed entries ($MAX_ENTRIES)"
+                    }
                     currentRow.clear()
                 }
                 ch == '\n' -> {
                     currentRow += field.toString()
                     field.setLength(0)
                     rows += currentRow.toList()
+                    require(rows.size <= MAX_ENTRIES + 1) {
+                        "Import exceeds maximum allowed entries ($MAX_ENTRIES)"
+                    }
                     currentRow.clear()
                 }
                 else -> field.append(ch)
@@ -364,6 +411,9 @@ object UniversalPasswordImporter {
         if (field.isNotEmpty() || currentRow.isNotEmpty()) {
             currentRow += field.toString()
             rows += currentRow.toList()
+            require(rows.size <= MAX_ENTRIES + 1) {
+                "Import exceeds maximum allowed entries ($MAX_ENTRIES)"
+            }
         }
 
         return rows

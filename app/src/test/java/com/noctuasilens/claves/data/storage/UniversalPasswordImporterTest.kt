@@ -141,4 +141,51 @@ class UniversalPasswordImporterTest {
         assertEquals("Work", result.entries[0].category)
         assertEquals("Ultra!Secret1", result.entries[0].password)
     }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun `rejects KeePass XML with DOCTYPE declaration`() {
+        val maliciousXml = """
+            <?xml version="1.0" encoding="utf-8"?>
+            <!DOCTYPE foo [ <!ENTITY xxe SYSTEM "file:///etc/passwd"> ]>
+            <KeePassFile><Root><Group><Name>X</Name><Entry>
+              <String><Key>Title</Key><Value>&xxe;</Value></String>
+              <String><Key>Password</Key><Value>pw</Value></String>
+            </Entry></Group></Root></KeePassFile>
+        """.trimIndent()
+        UniversalPasswordImporter.importKeePassXml(maliciousXml)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun `rejects KeePass XML with ENTITY declaration`() {
+        val maliciousXml = """
+            <?xml version="1.0" encoding="utf-8"?>
+            <!ENTITY xxe "boom">
+            <KeePassFile><Root/></KeePassFile>
+        """.trimIndent()
+        UniversalPasswordImporter.importKeePassXml(maliciousXml)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun `rejects oversized import payload`() {
+        val oversized = ByteArray(UniversalPasswordImporter.MAX_IMPORT_BYTES + 1) { 'a'.code.toByte() }
+        UniversalPasswordImporter.detectAndImport(oversized, "big.csv")
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun `rejects Bitwarden JSON exceeding MAX_ENTRIES`() {
+        val items = (0..UniversalPasswordImporter.MAX_ENTRIES).joinToString(",") { i ->
+            """{"type":1,"name":"Item $i","login":{"username":"u$i","password":"p$i"}}"""
+        }
+        val json = """{"items":[$items]}"""
+        UniversalPasswordImporter.importBitwardenJson(json)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun `rejects KeePass CSV exceeding MAX_ENTRIES`() {
+        val sb = StringBuilder("\"Group\",\"Title\",\"Username\",\"Password\"\n")
+        for (i in 0..UniversalPasswordImporter.MAX_ENTRIES) {
+            sb.append("\"G\",\"T$i\",\"U$i\",\"P$i\"\n")
+        }
+        UniversalPasswordImporter.importKeePassCsv(sb.toString())
+    }
 }

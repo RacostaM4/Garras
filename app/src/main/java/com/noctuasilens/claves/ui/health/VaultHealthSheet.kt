@@ -28,12 +28,14 @@ import com.noctuasilens.core.design.designsystem.NoctuaGroupedSurface
 import com.noctuasilens.core.design.designsystem.NoctuaListRow
 import com.noctuasilens.core.design.designsystem.NoctuaPanel
 import com.noctuasilens.core.design.designsystem.NoctuaSurfaceDivider
+import com.noctuasilens.core.security.DialogSecureScreenEffect
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VaultHealthSheet(
     report: VaultHealthReport,
     isEnglish: Boolean,
+    flagSecureEnabled: Boolean = true,
     onDismiss: () -> Unit,
     onSelectEntry: (String) -> Unit
 ) {
@@ -48,6 +50,7 @@ fun VaultHealthSheet(
         onDismissRequest = onDismiss,
         containerColor = colors.surface
     ) {
+        DialogSecureScreenEffect(enabled = flagSecureEnabled)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
